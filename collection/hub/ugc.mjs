@@ -83,6 +83,13 @@ export function openUgcVideo({ env, hub, databasePath, enterpriseId, actorId, fe
       if (!columns.some((column) => column.name === name))
         db.exec(`ALTER TABLE kh_ugc_video ADD COLUMN ${name} TEXT`);
     }
+    const legacy = providers.get(legacyId);
+    if (legacy) {
+      db.prepare(
+        `UPDATE kh_ugc_video SET provider_id=?, provider_origin=?
+        WHERE tenant=? AND actor=? AND provider_id IS NULL AND task_id IS NOT NULL`,
+      ).run(legacy.id, legacy.base.origin, enterpriseId, actorId);
+    }
     db.exec('COMMIT');
   } catch (error) {
     db.close();
@@ -165,7 +172,11 @@ export function openUgcVideo({ env, hub, databasePath, enterpriseId, actorId, fe
       });
       if (!response.ok) {
         await response.body?.cancel();
-        if (response.status >= 400 && response.status < 500)
+        if (
+          response.status >= 400 &&
+          response.status < 500 &&
+          ![408, 409].includes(response.status)
+        )
           return { rejected: true, status: response.status };
         fail('VIDEO_PROVIDER_UNAVAILABLE');
       }

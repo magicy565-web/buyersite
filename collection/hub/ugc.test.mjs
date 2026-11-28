@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { createMcpDispatcher } from './mcp.mjs';
 import { openUgcVideo } from './ugc.mjs';
@@ -108,6 +109,7 @@ test('multiple APIs retain task routing across default changes and key rotation'
     KI_HUB_MUSE2API_PROVIDERS: JSON.stringify(entries),
     KI_HUB_MUSE2API_KEY_PRIMARY: 'primary-key',
     KI_HUB_MUSE2API_KEY_SECOND: 'second-key',
+    KI_HUB_MUSE2API_DEFAULT_PROVIDER: 'primary',
   };
   const calls = [];
   const config = {
@@ -175,5 +177,70 @@ test('multiple APIs retain task routing across default changes and key rotation'
     await assert.rejects(changed.status(second), { code: 'VIDEO_PROVIDER_ORIGIN_CHANGED' });
   } finally {
     changed.close();
+  }
+});
+
+test('legacy tasks bind to their original backend and an ambiguous response cannot trigger a new submission', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'buyersite-ugc-migration-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const databasePath = join(dir, 'hub.db');
+  const db = new DatabaseSync(databasePath);
+  db.exec(`CREATE TABLE kh_ugc_video (
+    tenant TEXT NOT NULL, actor TEXT NOT NULL, id TEXT NOT NULL,
+    draft TEXT NOT NULL, submitted_prompt TEXT, task_id TEXT,
+    PRIMARY KEY (tenant, actor, id)
+  );
+  INSERT INTO kh_ugc_video VALUES ('shop', 'editor', 'legacy', '{}', 'prompt', 'old_task');`);
+  db.close();
+  let submissions = 0;
+  const env = {
+    KI_HUB_ALLOW_UGC_VIDEO: 'yes',
+    KI_HUB_MUSE2API_PROVIDERS: JSON.stringify([
+      { id: 'new', url: 'https://new.example.com', key_env: 'KI_HUB_MUSE2API_KEY_NEW' },
+      { id: 'old', url: 'https://old.example.com', key_env: 'KI_HUB_MUSE2API_KEY_OLD' },
+    ]),
+    KI_HUB_MUSE2API_LEGACY_PROVIDER: 'old',
+    KI_HUB_MUSE2API_KEY_NEW: 'new-key',
+    KI_HUB_MUSE2API_KEY_OLD: 'old-key',
+  };
+  const config = {
+    env,
+    databasePath,
+    enterpriseId: 'shop',
+    actorId: 'editor',
+    hub: { profile: () => ({ version: '1', facts: [] }) },
+    fetchImpl: async (url, options) => {
+      if (options.method === 'POST') {
+        submissions++;
+        assert.equal(url.origin, 'https://new.example.com');
+        return new Response(null, { status: 408 });
+      }
+      assert.equal(url.href, 'https://old.example.com/v1/videos/old_task');
+      return Response.json({ status: 'processing' });
+    },
+  };
+  const initial = openUgcVideo(config);
+  const { draft_id } = initial.draft({
+    entity: 'product:vanity',
+    reference_url: 'https://example.com/vanity.webp',
+  });
+  try {
+    await assert.rejects(initial.generate({ draft_id, approved: true }), {
+      code: 'VIDEO_SUBMISSION_PENDING_OR_UNKNOWN',
+    });
+  } finally {
+    initial.close();
+  }
+  env.KI_HUB_MUSE2API_LEGACY_PROVIDER = 'new';
+  const restarted = openUgcVideo(config);
+  try {
+    assert.equal((await restarted.status({ draft_id: 'legacy' })).provider_id, 'old');
+    assert.equal((await restarted.status({ draft_id })).status, 'submission_pending_or_unknown');
+    await assert.rejects(restarted.generate({ draft_id, approved: true, provider_id: 'old' }), {
+      code: 'VIDEO_SUBMISSION_PENDING_OR_UNKNOWN',
+    });
+    assert.equal(submissions, 1);
+  } finally {
+    restarted.close();
   }
 });
