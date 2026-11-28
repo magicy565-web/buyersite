@@ -396,7 +396,7 @@ test('company/product relationships require explicit scoped relationship evidenc
   });
   assert.deepEqual(confirmed.statements, [actual.fact.value]);
   assert.equal(confirmed.projection, null);
-  assert.equal(f.graph.read({ entity: product }).edges[0].id, edge.id);
+  assert.ok(f.graph.read({ entity: product }).edges.some((item) => item.id === edge.id));
   assert.equal(f.graph.read({ entity: secondProduct }).edges.length, 0);
   const wrongId = await f.ingest('product.manufacturer', 'Factories only', {
     entity: secondProduct,

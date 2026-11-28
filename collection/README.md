@@ -6,6 +6,8 @@ This is an independent server module. It does not require Astro, generate public
 
 For the complete independent service, durable scheduler, classification inbox, authenticated review UI, and versioned consumer API, start with [STANDALONE-UNIT.md](STANDALONE-UNIT.md). The sections below document its reusable extraction core and trusted operator CLI.
 
+Version 0.6 adds verified, bounded long-PDF preparation and host import. See [BROCHURES.md](BROCHURES.md) for scanned catalogs, original-page provenance, resumable intake and coverage reporting. [HUB.md](HUB.md) covers the independent knowledge reads, learning demand queue, MCP companion and recovery operations.
+
 ## Entry points and trust boundary
 
 | Entry point                              | Purpose                                                                                               |
@@ -35,6 +37,8 @@ Store the database, its WAL files, request files and exports outside `public/`, 
 | WAV, MP3, M4A, AAC, OGG/OGA, Opus, FLAC, WebM | Explicit transcription hook; recording location or validated timed segments | Actual codec acceptance depends on the configured transcription service; no local ASR model is bundled                                                                        |
 
 PDF brochures retain original page text/OCR and bounded layout regions. When page vision is configured, pages with images, drawings or no embedded text are rendered and sent together with their own page text to `describePage`; observations receive separate `pN-vision` evidence segments. Text-only pages do not incur a vision call. Missing processors, budget exhaustion, uncertain visual content and failed pages remain explicit partial results. Complex diagrams, small text and invisible product specifications still require human verification. See [UNDERSTANDING-AND-LEARNING.md](UNDERSTANDING-AND-LEARNING.md) for the P3–P5 service workflow.
+
+Embedded PDF text is checked against paint order. Characters certainly covered by a later opaque filled rectangle are excluded from both text and layout blocks; uncertain overlaps are retained with explicit warnings. This conservative check does not establish the visibility or meaning of every graphic, mask or complex path. Long brochures keep a separate complete original snapshot and bounded excerpts, with original PDF page numbers in persisted evidence.
 
 The transcription provider supports host-selected JSON, verbose JSON or diarized JSON formats when the selected model supports them. Only returned timestamps and speaker labels are preserved; it never invents them. Whole-recording text includes `TRANSCRIPT_UNTIMED`. Language and glossary hints are host configuration; the diarized format does not send an unsupported terminology prompt. Untimed but complete transcription is usable with the location limitation retained.
 

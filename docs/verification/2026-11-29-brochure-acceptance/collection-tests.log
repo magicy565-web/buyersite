@@ -1,0 +1,9 @@
+✔ invalid completion payloads and failed factory setup remain durable failed attempts (4.142227ms)
+ℹ tests 329
+ℹ suites 0
+ℹ pass 329
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 10883.990312

@@ -171,6 +171,10 @@ function entityLabel(entity) {
   return entity?.label || entity?.id || '未归属';
 }
 function sourceTitle(source) {
+  if (source.document_origin) {
+    const original = source.document_origin;
+    return `${original.filename} · PDF 第 ${original.start_page}–${original.end_page} 页`;
+  }
   return source.source_kind === 'user-answer' || source.source_id?.startsWith('answer:')
     ? '人工回答记录'
     : source.filename || source.source_id;
@@ -881,7 +885,7 @@ function renderMaterials() {
     const term = state.sourceSearch.toLocaleLowerCase();
     const sources = state.sources
       .filter((source) =>
-        `${source.filename} ${entityLabel(source.entity)} ${source.source_id}`
+        `${sourceTitle(source)} ${source.filename} ${entityLabel(source.entity)} ${source.source_id}`
           .toLocaleLowerCase()
           .includes(term),
       )
@@ -2609,6 +2613,7 @@ function locatorText(locator) {
   );
   const labels = {
     page: '页',
+    excerpt_page: '分段页',
     page_number: '页',
     line_start: '起始行',
     line_end: '结束行',
@@ -2638,7 +2643,7 @@ function evidenceBlock(evidence) {
     'section',
     { class: 'evidence' },
     el('strong', {
-      text: `${evidence.filename || evidence.source_id || '原始来源'} · 版本 ${evidence.source_revision ?? evidence.revision ?? '—'}`,
+      text: `${evidence.document_origin?.filename || evidence.filename || evidence.source_id || '原始来源'} · 版本 ${evidence.source_revision ?? evidence.revision ?? '—'}`,
     }),
     el('p', { text: locatorText(evidence.locator) }),
     el('blockquote', { text: evidence.quote || '此证据未提供引用文字。' }),

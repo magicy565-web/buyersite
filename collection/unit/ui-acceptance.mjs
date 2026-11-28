@@ -5,7 +5,10 @@ import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
+import { prepareBrochure } from '../agent/brochure.mjs';
+import { importBrochure } from './brochure.mjs';
 import { createUnitServer } from './server.mjs';
 import { createUnitWorker } from './worker.mjs';
 const directory = await mkdtemp(join(tmpdir(), 'buyersite-ui-fixture-'));
@@ -86,6 +89,7 @@ const browser = await chromium.launch({
   args: ['--no-sandbox', '--disable-dev-shm-usage'],
 });
 const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
+context.setDefaultTimeout(15_000);
 const page = await context.newPage();
 const errors = [];
 page.on('pageerror', (error) => errors.push(error.message));
@@ -469,6 +473,131 @@ try {
   await expect(page.getByText('已配置，尚未验证可用', { exact: true })).toBeVisible();
   checked('queued evaluation and honest local/remote diagnostic status are visible');
   await page.screenshot({ path: join(screenshotDir, 'diagnostics-desktop.png'), fullPage: true });
+
+  // A generated 300-page document exercises real excerpt provenance and layout.
+  // Nothing here comes from an uploaded enterprise document or a live provider.
+  const brochureName =
+    '合成测试专用企业资料—浴室柜系列产品规格与材料说明（跨页证据和移动端显示验收）2026.pdf';
+  const brochurePath = join(directory, brochureName);
+  execFileSync(
+    process.env.CODEX_PRIMARY_RUNTIME_PYTHON || 'python3',
+    [
+      '-c',
+      `import fitz,sys
+with fitz.open() as document:
+ for number in range(1,301):
+  page=document.new_page()
+  page.insert_text((72,72), 'SYNTHETIC ACCEPTANCE PAGE '+str(number))
+  if number==270:
+   page.insert_text((72,110), '材质：合成钢材，限定测试版本', fontname='china-s', fontsize=12)
+ document.save(sys.argv[1])`,
+      brochurePath,
+    ],
+    { timeout: 30_000, maxBuffer: 1024 * 1024 },
+  );
+  const preparedBrochure = await prepareBrochure({
+    path: brochurePath,
+    outputDir: join(directory, 'prepared-brochure'),
+    batchPages: 20,
+    python: process.env.CODEX_PRIMARY_RUNTIME_PYTHON || 'python3',
+  });
+  const brochureUnit = server.createWorkerUnit({ actorId: '合成画册操作员' });
+  let brochurePart;
+  try {
+    const imported = await importBrochure({
+      unit: brochureUnit,
+      directory: preparedBrochure.directory,
+      python: process.env.CODEX_PRIMARY_RUNTIME_PYTHON || 'python3',
+    });
+    assert.equal(imported.parts.length, 15);
+    const pending = () =>
+      imported.parts.some((part) => server.jobs.getJob(part.job_id).status !== 'succeeded');
+    for (let attempt = 0; attempt < 40 && pending(); attempt++) await worker.runOnce();
+    assert.equal(pending(), false, 'Every synthetic excerpt must finish its real intake job');
+    brochurePart = imported.parts.find((part) => part.start_page === 261);
+    assert.ok(brochurePart);
+    const brochureEntity = { type: 'product', id: 'C300', label: 'C300 合成画册验收样品' };
+    brochureUnit.registerEntity({ entity: brochureEntity });
+    const assignment = brochureUnit.assignSource({
+      ...brochurePart,
+      entity: brochureEntity,
+      segment_ids: ['p270'],
+    });
+    for (
+      let attempt = 0;
+      attempt < 10 && server.jobs.getJob(assignment.job.id).status !== 'succeeded';
+      attempt++
+    )
+      await worker.runOnce();
+    assert.equal(server.jobs.getJob(assignment.job.id).status, 'succeeded');
+    assert.equal(brochureUnit.consumerKnowledge(brochureEntity).facts.length, 0);
+  } finally {
+    brochureUnit.close();
+  }
+  await refresh();
+  await nav('资料库');
+  await page.getByLabel('搜索资料', { exact: true }).fill('跨页证据和移动端显示验收');
+  await expect(page.locator('section[aria-label="资料列表"] tbody tr')).toHaveCount(15);
+  await page.getByLabel('搜索资料', { exact: true }).fill('PDF 第 261–280 页');
+  const brochureRow = page.locator('section[aria-label="资料列表"] tbody tr');
+  await expect(brochureRow).toHaveCount(1);
+  await expect(brochureRow.locator('strong')).toHaveText(`${brochureName} · PDF 第 261–280 页`);
+  await brochureRow.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: join(screenshotDir, 'brochure-materials-desktop.png') });
+  checked(
+    'synthetic 300-page brochure is searchable by its long Chinese original name and original page range',
+  );
+  await brochureRow.getByRole('button', { name: '查看', exact: true }).click();
+  const brochureSourceEvidence = page
+    .locator('#dialog-body .evidence')
+    .filter({ hasText: 'SYNTHETIC ACCEPTANCE PAGE 270' });
+  await expect(brochureSourceEvidence).toContainText('页 270 · 分段页 10');
+  await expect(brochureSourceEvidence).toContainText('合成钢材');
+  await brochureSourceEvidence.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: join(screenshotDir, 'brochure-source-desktop.png') });
+  checked('real parsed brochure source shows original page 270 and excerpt page 10 together');
+  await page.locator('#dialog-close').click();
+  await nav('企业与产品');
+  await page.locator('.entity-option').filter({ hasText: 'C300 合成画册验收样品' }).click();
+  const brochureFact = page.locator('.fact').filter({ hasText: '合成钢材，限定测试版本' });
+  await expect(brochureFact.getByRole('button', { name: '确认', exact: true })).toBeVisible();
+  await brochureFact.getByRole('button', { name: '查看证据 · 1', exact: true }).click();
+  await expect(page.locator('#dialog-body .evidence strong')).toContainText(brochureName);
+  await expect(page.locator('#dialog-body .evidence')).toContainText('页 270 · 分段页 10');
+  await page.screenshot({ path: join(screenshotDir, 'brochure-evidence-desktop.png') });
+  checked(
+    'brochure candidate evidence uses the original filename and both page numbers without automatic confirmation',
+  );
+  await page.setViewportSize({ width: 360, height: 800 });
+  const assertDialogFits = async () => {
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= 360), true);
+    assert.equal(
+      await page
+        .locator('#dialog-body')
+        .evaluate((node) => node.scrollWidth <= node.clientWidth + 1),
+      true,
+    );
+  };
+  await assertDialogFits();
+  await page.screenshot({ path: join(screenshotDir, 'brochure-evidence-mobile.png') });
+  await page.locator('#dialog-close').click();
+  await nav('资料库');
+  await brochureRow.scrollIntoViewIfNeeded();
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= 360), true);
+  await page.screenshot({ path: join(screenshotDir, 'brochure-materials-mobile.png') });
+  await brochureRow.getByRole('button', { name: '查看', exact: true }).click();
+  await brochureSourceEvidence.scrollIntoViewIfNeeded();
+  await assertDialogFits();
+  await expect(brochureSourceEvidence).toContainText('页 270 · 分段页 10');
+  await page.screenshot({ path: join(screenshotDir, 'brochure-source-mobile.png') });
+  await page.locator('#dialog-close').click();
+  await page.getByLabel('搜索资料', { exact: true }).fill('');
+  checked(
+    'long original brochure names and original/excerpt page evidence fit 360px materials and dialogs',
+  );
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await nav('企业与产品');
+  await page.locator('.entity-option').filter({ hasText: 'B200 访谈样品' }).click();
   await nav('工作概览');
   await page.screenshot({ path: join(screenshotDir, 'overview-desktop.png'), fullPage: true });
   await nav('企业与产品');

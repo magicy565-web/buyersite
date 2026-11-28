@@ -98,12 +98,27 @@ const schemas = {
     'id',
     'label',
   ]),
+  DocumentOrigin: object(
+    {
+      filename: text(256),
+      sha256: { type: 'string', pattern: '^[a-f0-9]{64}$' },
+      bytes: integer(1, 128 * 1024 * 1024),
+      pages: integer(1, 1000),
+      start_page: integer(1, 1000),
+      end_page: integer(1, 1000),
+    },
+    ['filename', 'sha256', 'bytes', 'pages', 'start_page', 'end_page'],
+    {
+      description: 'Original PDF verified by the private host before importing a bounded excerpt.',
+    },
+  ),
   Locator: object(
     {
       kind: { enum: ['lines', 'page', 'sheet', 'image', 'audio'] },
       start_line: integer(1),
       end_line: integer(1),
       page: integer(1),
+      excerpt_page: integer(1, 80),
       sheet: text(200),
       paragraph: integer(1),
       table: integer(1),
@@ -115,7 +130,7 @@ const schemas = {
     ['kind'],
     {
       description:
-        'Location in the original source. Audio without timestamps refers to the complete recording; DOCX lines follow extraction order.',
+        'Page is the original PDF page when document_origin is present; excerpt_page locates the stored excerpt. Printed folio numbers can differ. Audio without timestamps refers to the complete recording; DOCX lines follow extraction order.',
     },
   ),
   Evidence: object(
@@ -128,6 +143,7 @@ const schemas = {
       quote: text(4000),
       method: text(100),
       locator: ref('Locator'),
+      document_origin: ref('DocumentOrigin'),
     },
     [
       'source_id',
@@ -510,7 +526,7 @@ export const openapi = {
   openapi: '3.1.0',
   info: {
     title: 'Buyersite independent knowledge unit',
-    version: '1.1.0',
+    version: '1.2.0',
     description:
       'An independently hosted, tenant-bound knowledge unit. The host configures the enterprise, actors, model processors and library adapter. All /v1 routes require a bearer credential. Roles are cumulative: viewer reads, operator imports/schedules, reviewer confirms/corrects/answers. Generic login assets and /healthz contain no private tenant data. Responses use Cache-Control: no-store. JSON requests are limited to 256 KiB except /v1/uploads (35 MiB); credentials or host identity cannot be supplied in request bodies.',
   },

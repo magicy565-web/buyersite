@@ -37,6 +37,45 @@ export function normalizeEntity(entity) {
 export const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 export const stableId = (...parts) => sha256(JSON.stringify(parts)).slice(0, 32);
 
+/** Provenance supplied by the private host's verified PDF preparation workflow. */
+export function normalizeDocumentOrigin(input) {
+  if (input === undefined) return undefined;
+  const keys = ['filename', 'sha256', 'bytes', 'pages', 'start_page', 'end_page'];
+  if (
+    !input ||
+    typeof input !== 'object' ||
+    Array.isArray(input) ||
+    Object.keys(input).length !== keys.length ||
+    Object.keys(input).some((key) => !keys.includes(key)) ||
+    typeof input.sha256 !== 'string' ||
+    !/^[a-f0-9]{64}$/.test(input.sha256) ||
+    !Number.isSafeInteger(input.bytes) ||
+    input.bytes < 1 ||
+    input.bytes > 128 * 1024 * 1024 ||
+    !Number.isSafeInteger(input.pages) ||
+    input.pages < 1 ||
+    input.pages > 1000 ||
+    !Number.isSafeInteger(input.start_page) ||
+    !Number.isSafeInteger(input.end_page) ||
+    input.start_page < 1 ||
+    input.end_page < input.start_page ||
+    input.end_page > input.pages ||
+    input.end_page - input.start_page + 1 > 80
+  )
+    throw new KnowledgeError('INVALID_DOCUMENT_ORIGIN', 'Invalid original PDF provenance');
+  const filename = requireText(input.filename, 'document_origin.filename', 256);
+  if (/[\\/]/.test(filename))
+    throw new KnowledgeError('INVALID_DOCUMENT_ORIGIN', 'Use an original filename, not a path');
+  return {
+    filename,
+    sha256: input.sha256,
+    bytes: input.bytes,
+    pages: input.pages,
+    start_page: input.start_page,
+    end_page: input.end_page,
+  };
+}
+
 export function validateAsset(asset, enterpriseId) {
   if (!asset || asset.enterprise_id !== enterpriseId) {
     throw new KnowledgeError(
@@ -53,6 +92,9 @@ export function validateAsset(asset, enterpriseId) {
   }
   const bytes = Buffer.from(asset.bytes);
   const digest = sha256(bytes);
+  const documentOrigin = normalizeDocumentOrigin(asset.document_origin);
+  if (documentOrigin && asset.media_type !== 'application/pdf')
+    throw new KnowledgeError('INVALID_DOCUMENT_ORIGIN', 'Only PDF excerpts have page provenance');
   if (asset.sha256 && asset.sha256 !== digest) {
     throw new KnowledgeError(
       'SOURCE_HASH_MISMATCH',
@@ -89,6 +131,7 @@ export function validateAsset(asset, enterpriseId) {
     source_kind: asset.source_kind ?? 'library',
     is_current_version: asset.is_current_version !== false,
     review_state: asset.review_state ?? null,
+    ...(documentOrigin ? { document_origin: documentOrigin } : {}),
     ...(asset.document_revision !== undefined
       ? { document_revision: asset.document_revision }
       : {}),
@@ -156,6 +199,7 @@ export function validateExtraction(output, { entity, source, parsed }) {
         quote,
         method: segment.method,
         locator: segment.locator,
+        ...(source.document_origin ? { document_origin: source.document_origin } : {}),
       };
     });
     return { field, value, confidence: candidate.confidence, evidence };

@@ -1,0 +1,56 @@
+{
+  "date": "2026-11-29",
+  "timezone": "Asia/Shanghai",
+  "package_version": "0.6.0",
+  "node": "24.22.3",
+  "tests": {
+    "collection": 329,
+    "standalone_subset": 323,
+    "site_builder": 43,
+    "ui_assertions": 33,
+    "ui_javascript_exceptions": 0,
+    "mobile_pages": 8,
+    "mobile_width_px": 360,
+    "openapi_schemas": 34,
+    "openapi_paths": 43,
+    "openapi_version": "1.2.0"
+  },
+  "documents": [
+    {
+      "sample": "private-1",
+      "pdf_pages": 58,
+      "parts": 15,
+      "pages_inspected": 58,
+      "pages_with_text": 58,
+      "photo_only_pages": 0,
+      "failed_parts": 0,
+      "visual_review_pending": 58
+    },
+    {
+      "sample": "private-2",
+      "pdf_pages": 300,
+      "parts": 38,
+      "pages_inspected": 300,
+      "pages_with_text": 298,
+      "photo_only_pages": 2,
+      "failed_parts": 0,
+      "visual_review_pending": 300
+    }
+  ],
+  "real_intake": {
+    "succeeded_jobs": 53,
+    "active_sources": 53,
+    "human_reviewed_sample_cases": 19,
+    "automatically_confirmed_facts": 0,
+    "source_assignments": "pending",
+    "backup_and_restore": "passed_local_new_database_path"
+  },
+  "limits": {
+    "semantic_provider": "not_configured",
+    "page_vision": "not_configured",
+    "production_library": "not_configured",
+    "docker": "not_installed_not_executed",
+    "public_build": "PUBLIC_RELEASE_REVIEW_STALE",
+    "remote_ci": "verify_separately_after_publish"
+  }
+}

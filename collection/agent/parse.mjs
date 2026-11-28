@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { normalizeDocumentOrigin } from './contracts.mjs';
 
 export const PARSE_LIMITS = Object.freeze({
   inputBytes: 25 * 1024 * 1024,
@@ -104,6 +105,9 @@ function validateAsset(asset) {
     filename: asset.filename,
     media_type: (asset.media_type || '').split(';', 1)[0].trim().toLowerCase(),
     bytes: Buffer.from(asset.bytes.buffer, asset.bytes.byteOffset, asset.bytes.byteLength),
+    ...(asset.document_origin !== undefined
+      ? { document_origin: normalizeDocumentOrigin(asset.document_origin) }
+      : {}),
   };
 }
 
@@ -749,6 +753,8 @@ export async function parseAsset(input, options = {}) {
   const asset = validateAsset(input);
   const hints = processorHints(options);
   const kind = assetKind(asset);
+  if (asset.document_origin && kind !== 'pdf')
+    throw new ParseError('INVALID_DOCUMENT_ORIGIN', 'Only PDF excerpts have page provenance.');
   if (kind === 'pdf') pageVisionOptions(options);
   if (kind === 'text') return textResult(asset);
   if (kind === 'audio') return transcribeAsset({ ...asset, ...hints }, options.transcribe);
@@ -759,7 +765,11 @@ export async function parseAsset(input, options = {}) {
     );
   }
   const result = await runDocumentParser(asset, kind, options);
-  if (kind === 'pdf') return addPageDescriptions(asset, result, options);
+  if (kind === 'pdf')
+    return originalPageLocations(
+      await addPageDescriptions(asset, result, options),
+      asset.document_origin,
+    );
   return kind === 'image'
     ? addImageDescription(
         { ...asset, media_type: result.media_type ?? asset.media_type, ...hints },
@@ -767,4 +777,66 @@ export async function parseAsset(input, options = {}) {
         options.describeImage,
       )
     : result;
+}
+
+// Rendering always uses excerpt-local page numbers. Remap only after all local
+// processors finish, so persisted evidence and segment scopes cite the original.
+function originalPageLocations(result, origin) {
+  if (!origin) return result;
+  const count = origin.end_page - origin.start_page + 1;
+  if (
+    result.pages &&
+    (result.pages.length !== count || result.pages.some((page, index) => page.page !== index + 1))
+  )
+    throw new ParseError('PDF_ORIGIN_PAGE_MISMATCH', 'Excerpt page count differs from its origin');
+  const pageNumber = (page) => {
+    if (!Number.isSafeInteger(page) || page < 1 || page > count)
+      throw new ParseError('PDF_ORIGIN_PAGE_MISMATCH', 'Excerpt contains an invalid page locator');
+    return page + origin.start_page - 1;
+  };
+  const segmentId = (id) =>
+    String(id).replace(/^p([0-9]+)(?=-|$)/, (_, page) => `p${pageNumber(Number(page))}`);
+  const region = (value) => {
+    if (!value) return value;
+    const local = value.page;
+    return {
+      ...value,
+      page: pageNumber(local),
+      excerpt_page: local,
+      region_id: `page:${pageNumber(local)}`,
+      ...(value.text_segment_ids
+        ? { text_segment_ids: value.text_segment_ids.map(segmentId) }
+        : {}),
+    };
+  };
+  return {
+    ...result,
+    document_origin: origin,
+    ...(result.pages ? { pages: result.pages.map(region) } : {}),
+    segments: result.segments.map((segment) => ({
+      ...segment,
+      id: segmentId(segment.id),
+      locator: {
+        ...segment.locator,
+        page: pageNumber(segment.locator.page),
+        excerpt_page: segment.locator.page,
+      },
+      ...(segment.structure ? { structure: region(segment.structure) } : {}),
+    })),
+    warnings: result.warnings.map((warning) => ({
+      ...warning,
+      message:
+        warning.code === 'PAGE_VISION_UNAVAILABLE'
+          ? `Visual review is unavailable for original PDF pages ${(result.pages ?? [])
+              .filter((page) => page.visual_status === 'unavailable')
+              .map((page) => pageNumber(page.page))
+              .join(
+                ', ',
+              )}. OCR and embedded text do not establish the meaning of images or diagrams.`
+          : warning.message.replace(
+              /^Page ([0-9]+):/,
+              (_, page) => `Page ${pageNumber(Number(page))} (excerpt page ${page}):`,
+            ),
+    })),
+  };
 }

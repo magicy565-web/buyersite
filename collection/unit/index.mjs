@@ -3,6 +3,7 @@ import {
   KnowledgeError,
   entityKey,
   normalizeEntity,
+  normalizeDocumentOrigin,
   requireText,
   sha256,
   stableId,
@@ -233,7 +234,7 @@ export function createKnowledgeUnit({
   }
   async function upload(
     { filename, media_type, base64, entity: target, request_id, question_id },
-    { acceptedInterview = false, questionContext } = {},
+    { acceptedInterview = false, questionContext, documentOrigin: originInput } = {},
   ) {
     requireText(request_id, 'request_id', 200);
     requireText(filename, 'filename', 256);
@@ -255,6 +256,11 @@ export function createKnowledgeUnit({
       throw new KnowledgeError('INVALID_ASSET_SIZE', 'An upload must contain 1 byte to 25 MiB');
     if (bytes.toString('base64') !== base64)
       throw new KnowledgeError('INVALID_UPLOAD', 'Use canonical base64 encoding');
+    // This second argument belongs to the private host. HTTP upload bodies never
+    // supply it; the brochure importer verifies snapshot and excerpt bytes first.
+    const documentOrigin = normalizeDocumentOrigin(originInput);
+    if (documentOrigin && media_type !== 'application/pdf')
+      throw new KnowledgeError('INVALID_DOCUMENT_ORIGIN', 'Only PDF excerpts have page provenance');
     const selected = target ? entity(target) : INTAKE_ENTITY;
     if (question_id && !target)
       throw new KnowledgeError('ENTITY_REQUIRED', 'Supplemental material requires an entity');
@@ -265,7 +271,8 @@ export function createKnowledgeUnit({
       entityKey(selected),
       question_id ?? null,
     );
-    const digest = questionContext ? stableId(baseDigest, questionContext) : baseDigest;
+    const contextDigest = questionContext ? stableId(baseDigest, questionContext) : baseDigest;
+    const digest = documentOrigin ? stableId(contextDigest, documentOrigin) : contextDigest;
     const receiptId = `upload:${principal.actorId}:${request_id}`;
     const legacyEntities = [
       selected,
@@ -279,10 +286,17 @@ export function createKnowledgeUnit({
       stableId(filename, media_type, sha256(bytes), target, question_id ?? null),
     );
     const previous = state.receipt(receiptId, digest, {
-      legacyDigests: questionContext ? [] : legacyDigests,
+      legacyDigests: questionContext || documentOrigin ? [] : legacyDigests,
     });
     if (previous && !previous.pending)
-      return { source: previous.source, job: jobs.getJob(previous.job_id) };
+      return {
+        source: core.inspectSource({
+          source_id: previous.source.source_id,
+          revision: previous.source.revision,
+          entity: INTAKE_ENTITY,
+        }).source,
+        job: jobs.getJob(previous.job_id),
+      };
     if (
       !previous &&
       !acceptedInterview &&
@@ -306,6 +320,7 @@ export function createKnowledgeUnit({
         media_type,
         bytes,
         source_kind: 'upload',
+        ...(documentOrigin ? { document_origin: documentOrigin } : {}),
       },
       { analyze: false },
     );
