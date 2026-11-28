@@ -1,0 +1,72 @@
+{
+  "verification_date": "2026-11-29",
+  "timezone": "Asia/Shanghai",
+  "package_version": "0.4.0",
+  "runtime": {
+    "node": "v24.22.3",
+    "python": "Python 3.12.14"
+  },
+  "test_suites": {
+    "collection": {
+      "command": "pnpm test:collection",
+      "tests": 274,
+      "pass": 274,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0
+    },
+    "standalone": {
+      "command": "npm test (from a copy containing only collection/)",
+      "tests": 268,
+      "pass": 268,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0
+    },
+    "site_builder": {
+      "command": "pnpm test:site-builder",
+      "tests": 43,
+      "pass": 43,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0
+    }
+  },
+  "standalone": {
+    "root_application_copied": false,
+    "npm_dependencies_installed": false,
+    "python_document_dependencies_present": true,
+    "ocr_languages_present": ["eng", "osd"]
+  },
+  "ui": {
+    "assertions_passed": 29,
+    "page_errors": [],
+    "pages_checked_at_width_360": 8,
+    "report": "ui-report.json",
+    "production_services_tested": false
+  },
+  "static_analysis": {
+    "astro_check": {
+      "errors": 0,
+      "warnings": 0,
+      "existing_hints": 3
+    },
+    "openapi_component_schemas_compiled": 33,
+    "openapi_paths": 43
+  },
+  "public_build": {
+    "passed": false,
+    "error_code": "PUBLIC_RELEASE_REVIEW_STALE",
+    "incoming_branch_issue": true,
+    "release_gate_modified": false
+  },
+  "limitations": [
+    "No production library or real remote model acceptance was performed.",
+    "Synthetic text fixture scores are contract verification, not model accuracy.",
+    "Chinese OCR language data chi_sim is missing in the local environment.",
+    "Remote GitHub Actions status must be read from the pull request; local results do not establish remote success."
+  ]
+}

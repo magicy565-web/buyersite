@@ -194,7 +194,8 @@ test('real embedded PDF returns independent page evidence', async () => {
 
 test('real scanned PDF is OCRed locally and retains page locator', async () => {
   const result = await fixture('scanned.pdf');
-  assert.equal(result.status, 'ready');
+  assert.equal(result.status, 'partial');
+  assert.deepEqual(result.missing_processors, ['page_vision']);
   assert.equal(result.segments[0].method, 'ocr');
   assert.deepEqual(result.segments[0].locator, { kind: 'page', page: 1 });
   assert.match(result.segments[0].text, /A100/);
@@ -204,7 +205,8 @@ test('real scanned PDF is OCRed locally and retains page locator', async () => {
 
 test('mixed PDFs parse each page independently and retain available evidence when OCR is missing', async () => {
   const result = await fixture('mixed.pdf');
-  assert.equal(result.status, 'ready');
+  assert.equal(result.status, 'partial');
+  assert.deepEqual(result.missing_processors, ['page_vision']);
   assert.deepEqual(
     result.segments.map((segment) => [segment.locator.page, segment.method]),
     [

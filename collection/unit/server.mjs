@@ -64,6 +64,13 @@ function versionMatches(value, version) {
   });
 }
 
+function queryBoolean(value, name, fallback = false) {
+  if (value === undefined) return fallback;
+  if (value === 'true') return true;
+  if (value === 'false') return false;
+  throw new KnowledgeError('INVALID_INPUT', `${name} must be true or false`);
+}
+
 function queryInteger(value, name, fallback, minimum, maximum = Number.MAX_SAFE_INTEGER) {
   if (value === undefined) return fallback;
   const parsed = Number(value);
@@ -264,6 +271,49 @@ export function createUnitServer({
           case '/v1/plan':
             result = unit.plan();
             break;
+          case '/v1/profiles':
+            result = { items: unit.profiles({ type: query.type }) };
+            break;
+          case '/v1/graph/predicates':
+            result = { items: unit.graphPredicates() };
+            break;
+          case '/v1/graph':
+            result = unit.graph.read({
+              entity: query.entity,
+              includeCandidates: queryBoolean(query.includeCandidates, 'includeCandidates'),
+              includeHistory: queryBoolean(query.includeHistory, 'includeHistory'),
+              limit: queryInteger(query.limit, 'limit', 100, 1, 100),
+              offset: queryInteger(query.offset, 'offset', 0, 0, 5000),
+              entity_offset: queryInteger(query.entity_offset, 'entity_offset', 0, 0, 1000),
+            });
+            break;
+          case '/v1/interviews':
+            requireRole('operator');
+            result = {
+              items: unit.interview.listSessions({
+                entity: query.entity,
+                limit: queryInteger(query.limit, 'limit', 30, 1, 100),
+              }),
+            };
+            break;
+          case '/v1/interview':
+            requireRole('operator');
+            result = unit.interview.getSession({
+              session_id: requireText(query.session_id, 'session_id', 200),
+            });
+            break;
+          case '/v1/interview/memory':
+            requireRole('operator');
+            result = await unit.interview.learningMemory({
+              session_id: requireText(query.session_id, 'session_id', 200),
+            });
+            break;
+          case '/v1/diagnostics':
+            result = unit.diagnostics();
+            break;
+          case '/v1/evaluation':
+            result = unit.evaluation();
+            break;
           case '/v1/jobs':
             result = {
               items: jobs.listJobs().map((row) => ({ ...row, error_code: row.last_error_code })),
@@ -297,6 +347,7 @@ export function createUnitServer({
           '/v1/defer',
           '/v1/resume',
           '/v1/supplement',
+          '/v1/graph/review',
         ];
         requireRole(reviewerPaths.includes(url.pathname) ? 'reviewer' : 'operator');
         if (url.pathname === '/v1/uploads') {
@@ -316,6 +367,30 @@ export function createUnitServer({
           switch (url.pathname) {
             case '/v1/entities':
               result = unit.registerEntity(body);
+              break;
+            case '/v1/graph/propose':
+              result = unit.graph.propose(body);
+              break;
+            case '/v1/graph/review':
+              result = unit.graph.review(body);
+              break;
+            case '/v1/interviews':
+              result = await unit.interview.createSession(body);
+              break;
+            case '/v1/interview/advance':
+              result = await unit.interview.advance(body);
+              break;
+            case '/v1/interview/reply':
+              result = await unit.interview.reply(body);
+              break;
+            case '/v1/interview/pause':
+              result = await unit.interview.pause(body);
+              break;
+            case '/v1/interview/resume':
+              result = await unit.interview.resume(body);
+              break;
+            case '/v1/interview/feedback':
+              result = await unit.interview.feedback(body);
               break;
             case '/v1/source/retire':
               result = unit.retire(body);

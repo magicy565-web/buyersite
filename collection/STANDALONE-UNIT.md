@@ -2,7 +2,7 @@
 
 The knowledge unit runs as its own private service. It collects enterprise material, preserves original evidence, proposes company and product knowledge, records human reviews and corrections, and asks for missing or conflicting information. Its database, worker, HTTP API, and Chinese management UI have independent lifecycles. The site builder can consume approved knowledge through the read-only client.
 
-This implementation completes the local P0–P2 service scope below. Production library authorization, real model responses, and Chinese OCR quality still require deployment acceptance; a configured capability is not proof that its remote service is reachable.
+Version 0.4 extends the local P0–P2 service with P3–P5 document understanding, evidence relationships, and durable interviews. The [P3–P5 guide](UNDERSTANDING-AND-LEARNING.md) documents the new workflows and limits. Production library authorization, real model responses, and Chinese OCR quality still require deployment acceptance; a configured capability is not proof that its remote service is reachable.
 
 | Priority | Implemented scope                                                                                                                                                                                                                                                                         | Main entry points                                                                          |
 | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
@@ -99,7 +99,7 @@ Optional connection settings remain on the server:
 | `KI_FRESHNESS_MS`                       | Library freshness window, default `300000` milliseconds                                                            |
 | `KI_LEASE_MS`, `KI_POLL_MS`             | Worker lease and queue polling periods, default `60000` and `1000` milliseconds                                    |
 
-The service can start without a production library or model. In that case uploads, identities, source metadata, and human workflows remain available, while extraction-dependent work reports its missing capability. The UI's connection panel reports configuration; task results show actual service success or failure.
+The service can start without a production library or model. In that case uploads, identities, source metadata, and human workflows remain available, while extraction-dependent work reports its missing capability. The settings page separates configured processors, observed reachability and the limited scope of explicit capability probes. Diagnostics and labelled evaluation run as durable jobs.
 
 ## 3. Start HTTP and worker processes
 
@@ -134,7 +134,7 @@ The default listener is loopback. Configure an HTTPS reverse proxy and `KI_PUBLI
 
 ## 4. Operate the workbench
 
-The six pages are overview, materials, entities, questions, jobs, and settings. The UI is static and served by the independent HTTP process. The same interface supports desktop and a 360-pixel viewport.
+The eight pages are overview, materials, entities, questions, learning interviews, knowledge relationships, jobs, and settings. The UI is static and served by the independent HTTP process. The same interface supports desktop and a 360-pixel viewport.
 
 1. Add a company or product with a stable ID, display label, and optional aliases.
 2. Upload an original and either choose its entity or request automatic classification. The browser currently limits one upload to 20 MiB; the service's underlying source limit is 25 MiB.
@@ -203,6 +203,9 @@ Authenticated endpoints use the envelope `{ "ok": true, "data": ... }` or `{ "ok
 | `/v1/review`, `/v1/answer`, `/v1/defer`, `/v1/resume`, `/v1/supplement`              | Human knowledge and question workflows                                       |
 | `/v1/jobs`, `/v1/jobs/cancel`, `/v1/jobs/retry`, `/v1/jobs/events`, `/v1/schedules`  | Durable task and schedule control                                            |
 | `/v1/knowledge/export`                                                               | Versioned consumer knowledge, filtered to current confirmed undisputed facts |
+| `/v1/profiles`, `/v1/graph`, `/v1/graph/propose`, `/v1/graph/review`                 | Learning goals and evidence-backed relationships                             |
+| `/v1/interviews`, `/v1/interview`, `/v1/interview/*`                                 | Actor-owned multi-turn sessions and separated learning memory                |
+| `/v1/diagnostics`, `/v1/evaluation`                                                  | Latest persisted probe and labelled evaluation reports                       |
 | `/v1/audit`                                                                          | Reviewer-only audit view                                                     |
 
 Use an entity key such as `product:A100` in read queries. Question reads support `limit` up to 100 and a nonnegative `offset`. The workbench processes its visible queue and refreshes remaining questions after each action.
@@ -250,6 +253,6 @@ node collection/unit/ui-acceptance.mjs
 
 Set `KNOWLEDGE_UI_CHROMIUM_PATH` to an existing Chromium executable when required by the test environment. Set `KNOWLEDGE_UI_ARTIFACT_DIR` to choose a screenshot/report destination. The browser verifier creates a temporary database and random credentials, starts the real HTTP server and worker, and uses a deterministic extraction provider. It removes the temporary database on completion. It is not required by the standalone runtime.
 
-The recorded browser acceptance checks cover authentication, entity creation, uploads and durable processing, inert HTML in source text, evidence review, correction, answers and conversation, cross-source conflicts, retirement, classification, reparse recovery requests, deferral/resumption, explicit conflict resolution, failed mutations, schedules, job cancellation/retry, role-specific UI, in-memory token handling, and all six pages at 360 pixels. The saved run reports zero browser JavaScript exceptions and no document overflow at that viewport.
+The recorded browser acceptance checks cover authentication, entity creation, uploads and durable processing, inert HTML in source text, evidence review, correction, answers and conversation, cross-source conflicts, retirement, classification, reparse recovery requests, deferral/resumption, explicit conflict resolution, failed mutations, schedules, job cancellation/retry, role-specific UI, in-memory token handling, interview recovery, goal selection, graph proposal/review/withdrawal, diagnostics, evaluation, entity-switch race handling, and all eight pages at 360 pixels. The saved run reports zero browser JavaScript exceptions and no document overflow at that viewport.
 
-See [`../docs/verification/2026-11-29-knowledge-unit.md`](../docs/verification/2026-11-29-knowledge-unit.md) and its sanitized browser report/screenshots for the exact recorded outcomes. These are synthetic local acceptance results. Production library reads, provider account/model behavior, Chinese scan quality, deployment TLS/origin configuration, resource limits, and backup/restore procedures need acceptance against the intended deployment. Existing parser limitations for diagrams, embedded images, formulas, document budgets, and ambiguous audio remain visible processing boundaries.
+See the [P3–P5 verification record](../docs/verification/2026-11-29-understanding-learning.md), and the earlier [P0–P2 record](../docs/verification/2026-11-29-knowledge-unit.md) and its sanitized browser report/screenshots for the exact recorded outcomes. These are synthetic local acceptance results. Production library reads, provider account/model behavior, Chinese scan quality, deployment TLS/origin configuration, resource limits, and backup/restore procedures need acceptance against the intended deployment. Existing parser limitations for diagrams, embedded images, formulas, document budgets, and ambiguous audio remain visible processing boundaries.

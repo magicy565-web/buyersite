@@ -1,0 +1,79 @@
+{
+  "fixture": "Deterministic local extraction provider; real HTTP, SQLite, and worker",
+  "production_services_tested": false,
+  "assertions_passed": 29,
+  "checked": [
+    "invalid token produces an explicit Chinese authentication error",
+    "reviewer login and real empty-state API load",
+    "create entity with stable ID and aliases through real API",
+    "upload text, durable worker extraction, selected entity preserved",
+    "literal HTML source text is inert and retry requests reparse:true",
+    "source evidence is rendered safely as text, no DOM execution",
+    "candidate fact confirmation persisted",
+    "correction saves new value and reason",
+    "question answer updates gaps and persistent conversation",
+    "cross-source conflict is visible and source retirement updates lifecycle",
+    "retired conflicting source no longer blocks the current knowledge",
+    "automatic classification proposal, unassigned source inspection, explicit assignment",
+    "explicit retain with replace and reason resolves a conflicting candidate",
+    "question defer and resume",
+    "failed mutation stays open, preserves input, and cannot report success",
+    "schedule enable and disable persisted",
+    "durable queued job cancellation and explicit retry",
+    "goal selection, alias editing, and interview answer become a durable candidate review",
+    "review advances interview; pause/resume and separated learning memory are usable",
+    "unknown answer pauses without losing the unanswered question and can resume",
+    "switching entities clears interviews even on list failure or a late detail response",
+    "knowledge relationships preserve complete conditions and support proposal, confirmation, withdrawal",
+    "queued evaluation and honest local/remote diagnostic status are visible",
+    "all eight pages fit a 360px viewport without page overflow",
+    "access token never stored in browser storage",
+    "viewer sees read-only knowledge and questions",
+    "operator can manage materials but cannot review facts",
+    "page reload clears the in-memory token and requires login",
+    "no browser JavaScript exceptions"
+  ],
+  "page_errors": [],
+  "layouts": [
+    {
+      "page": "工作概览",
+      "viewport_width": 360,
+      "document_width": 360
+    },
+    {
+      "page": "资料库",
+      "viewport_width": 360,
+      "document_width": 360
+    },
+    {
+      "page": "企业与产品",
+      "viewport_width": 360,
+      "document_width": 360
+    },
+    {
+      "page": "待补充",
+      "viewport_width": 360,
+      "document_width": 360
+    },
+    {
+      "page": "学习访谈",
+      "viewport_width": 360,
+      "document_width": 360
+    },
+    {
+      "page": "知识关系",
+      "viewport_width": 360,
+      "document_width": 360
+    },
+    {
+      "page": "任务记录",
+      "viewport_width": 360,
+      "document_width": 360
+    },
+    {
+      "page": "运行设置",
+      "viewport_width": 360,
+      "document_width": 360
+    }
+  ]
+}

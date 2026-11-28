@@ -31,12 +31,20 @@ export function loadUnitConfig(env = process.env, { http = true } = {}) {
       'INCOMPLETE_PROVIDER_CONFIG',
       'Configure both KI_MODEL and KI_OPENAI_API_KEY',
     );
+  const glossary = env.KI_GLOSSARY_FILE ? configFile(env.KI_GLOSSARY_FILE) : [];
   const provider = env.KI_MODEL
     ? createOpenAIProvider({
         apiKey: env.KI_OPENAI_API_KEY,
         model: env.KI_MODEL,
         visionModel: env.KI_VISION_MODEL,
         transcriptionModel: env.KI_TRANSCRIPTION_MODEL,
+        language: env.KI_LANGUAGE,
+        glossary,
+        pricing: env.KI_PRICING_FILE ? configFile(env.KI_PRICING_FILE) : undefined,
+        transcriptionResponseFormat: env.KI_TRANSCRIPTION_FORMAT || 'json',
+        transcriptionTimestampGranularities: env.KI_TRANSCRIPTION_TIMESTAMPS
+          ? env.KI_TRANSCRIPTION_TIMESTAMPS.split(',').map((value) => value.trim())
+          : [],
       })
     : undefined;
   const library = env.KI_LIBRARY_ORIGIN
@@ -78,6 +86,22 @@ export function loadUnitConfig(env = process.env, { http = true } = {}) {
     parserOptions: {
       ...(env.KI_PYTHON ? { python: env.KI_PYTHON } : {}),
       ocrLanguage: env.KI_OCR_LANGUAGE || 'eng',
+      ...(env.KI_LANGUAGE ? { language: env.KI_LANGUAGE } : {}),
+      glossary,
+      pageVisionMaxPages: number(
+        env.KI_PAGE_VISION_MAX_PAGES,
+        8,
+        'KI_PAGE_VISION_MAX_PAGES',
+        0,
+        20,
+      ),
+      pageVisionBudgetMs: number(
+        env.KI_PAGE_VISION_BUDGET_MS,
+        120000,
+        'KI_PAGE_VISION_BUDGET_MS',
+        1000,
+        180000,
+      ),
     },
     publicOrigin: env.KI_PUBLIC_ORIGIN,
     host: env.KI_HOST || '127.0.0.1',

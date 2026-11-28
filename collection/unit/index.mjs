@@ -10,6 +10,11 @@ import {
 import { openUnitState, INTAKE_ENTITY } from './state.mjs';
 import { classifySource } from './classify.mjs';
 import { buildLearningPlan } from './planner.mjs';
+import { listKnowledgeProfiles, requirementsForProfile } from './taxonomy.mjs';
+import { openKnowledgeGraph, GRAPH_PREDICATES } from './graph.mjs';
+import { createInterviewAgent } from './interview.mjs';
+import { probeProcessors } from '../agent/diagnostics.mjs';
+import { runEvaluation } from './evaluation.mjs';
 
 const nowISO = () => new Date().toISOString();
 const safeCode = (error) =>
@@ -34,16 +39,25 @@ export function createKnowledgeUnit({
       'INVALID_FRESHNESS',
       'Freshness must be between one second and one day',
     );
+  const state = openUnitState({ databasePath, ...principal, writeGuard });
   const core = createInformationAgent({
     databasePath,
     principal,
     library,
     provider,
     parserOptions,
-    requirements,
+    requirements: (target) =>
+      (typeof requirements === 'function' ? requirements(target) : requirements) ??
+      requirementsForProfile({
+        entity: target,
+        profileId: state.getEntity(entityKey(target))?.profile_id ?? undefined,
+      }),
+    learningHints: (target) => {
+      const registered = state.getEntity(entityKey(target));
+      return { aliases: registered?.aliases ?? [], profile_id: registered?.profile_id ?? null };
+    },
     writeGuard,
   });
-  const state = openUnitState({ databasePath, ...principal, writeGuard });
   let syncing = false;
   function guard() {
     if (writeGuard() === false)
@@ -68,7 +82,10 @@ export function createKnowledgeUnit({
         'ENTITY_LIMIT',
         'This unit supports at most 1000 registered entities',
       );
-    const result = state.putEntity(input);
+    const selectedProfile =
+      input.profile_id ?? state.getEntity(entityKey(input.entity))?.profile_id ?? undefined;
+    requirementsForProfile({ entity: normalizeEntity(input.entity), profileId: selectedProfile });
+    const result = state.putEntity({ ...input, profile_id: selectedProfile });
     refreshPlan();
     return result;
   }
@@ -80,7 +97,7 @@ export function createKnowledgeUnit({
     const rows = [...first.questions];
     for (let offset = 100; offset < first.total_open; offset += 100)
       rows.push(...core.getNextQuestions({ entity: target, limit: 100, offset }).questions);
-    return { ...first, questions: rows };
+    return { ...first, questions: rows, has_more: false };
   }
   function libraryStatus() {
     const last = state.meta('library') ?? {
@@ -184,12 +201,13 @@ export function createKnowledgeUnit({
     return [...found.values()];
   }
   function inspectSource({ entity: target, source_id, revision }) {
-    return core.inspectSource({
+    const result = core.inspectSource({
       entity: target ? entity(target) : INTAKE_ENTITY,
       source_id,
       revision: String(revision),
       includeSegments: true,
     });
+    return { ...result, bindings: state.bindings(source_id, revision) };
   }
   function refreshPlan({ messages = true } = {}) {
     const plan = buildLearningPlan({
@@ -213,7 +231,10 @@ export function createKnowledgeUnit({
       }
     return plan;
   }
-  async function upload({ filename, media_type, base64, entity: target, request_id, question_id }) {
+  async function upload(
+    { filename, media_type, base64, entity: target, request_id, question_id },
+    { acceptedInterview = false, questionContext } = {},
+  ) {
     requireText(request_id, 'request_id', 200);
     requireText(filename, 'filename', 256);
     requireText(media_type, 'media_type', 128);
@@ -237,13 +258,34 @@ export function createKnowledgeUnit({
     const selected = target ? entity(target) : INTAKE_ENTITY;
     if (question_id && !target)
       throw new KnowledgeError('ENTITY_REQUIRED', 'Supplemental material requires an entity');
-    const digest = stableId(filename, media_type, sha256(bytes), selected, question_id ?? null);
+    const baseDigest = stableId(
+      filename,
+      media_type,
+      sha256(bytes),
+      entityKey(selected),
+      question_id ?? null,
+    );
+    const digest = questionContext ? stableId(baseDigest, questionContext) : baseDigest;
     const receiptId = `upload:${principal.actorId}:${request_id}`;
-    const previous = state.receipt(receiptId, digest);
+    const legacyEntities = [
+      selected,
+      ...(target && typeof target === 'object' ? [normalizeEntity(target)] : []),
+      ...state
+        .bindings(`upload:${stableId(principal.actorId, request_id)}`, sha256(bytes))
+        .filter((row) => entityKey(row.entity) === entityKey(selected))
+        .map((row) => row.entity),
+    ];
+    const legacyDigests = legacyEntities.map((target) =>
+      stableId(filename, media_type, sha256(bytes), target, question_id ?? null),
+    );
+    const previous = state.receipt(receiptId, digest, {
+      legacyDigests: questionContext ? [] : legacyDigests,
+    });
     if (previous && !previous.pending)
       return { source: previous.source, job: jobs.getJob(previous.job_id) };
     if (
       !previous &&
+      !acceptedInterview &&
       question_id &&
       !allQuestions(selected).questions.some((q) => q.id === question_id)
     )
@@ -268,7 +310,13 @@ export function createKnowledgeUnit({
       { analyze: false },
     );
     guard();
-    state.saveCatalog({ ...result.source, origin: 'upload' });
+    state.saveCatalog({
+      ...result.source,
+      origin: 'upload',
+      ...(questionContext
+        ? { question_context: questionContext, question_context_entity_key: entityKey(selected) }
+        : {}),
+    });
     if (target) {
       core.assignSource({ source_id, revision, entity: selected });
       state.bind({ source_id, revision, entity: selected });
@@ -276,7 +324,14 @@ export function createKnowledgeUnit({
     const args = {
       source_id,
       revision,
-      ...(target ? { entity: selected } : {}),
+      ...(target
+        ? {
+            entity:
+              state
+                .bindings(source_id, revision)
+                .find((row) => entityKey(row.entity) === entityKey(selected))?.entity ?? selected,
+          }
+        : {}),
       ...(question_id ? { question_id } : {}),
     };
     const job = jobs.enqueue({
@@ -296,10 +351,48 @@ export function createKnowledgeUnit({
       });
     return { source: result.source, job };
   }
-  function assignSource({ source_id, revision, entity: input, classification_id }) {
+  function assignSource({
+    source_id,
+    revision,
+    entity: input,
+    classification_id,
+    segment_ids = null,
+  }) {
     const target = entity(input);
+    const existing = state
+      .bindings(source_id, revision)
+      .find((row) => entityKey(row.entity) === entityKey(target));
+    if (existing && segment_ids === null) segment_ids = existing.segment_ids ?? null;
+    if (
+      existing &&
+      stableId([...(existing.segment_ids ?? [])].sort()) !==
+        stableId([...(segment_ids ?? [])].sort())
+    )
+      throw new KnowledgeError(
+        'SEGMENT_SCOPE_LOCKED',
+        'An assigned source scope is immutable; retire it and upload a new source to change its scope',
+      );
+    if (segment_ids !== null) {
+      const details = core.inspectSource({
+        entity: existing ? target : INTAKE_ENTITY,
+        source_id,
+        revision: String(revision),
+        includeSegments: true,
+      });
+      if (
+        !Array.isArray(segment_ids) ||
+        !segment_ids.length ||
+        segment_ids.length > 1000 ||
+        new Set(segment_ids).size !== segment_ids.length ||
+        segment_ids.some((id) => !details.parsed?.segments.some((row) => row.id === id))
+      )
+        throw new KnowledgeError(
+          'INVALID_SEGMENT_SCOPE',
+          'Select existing unique segments before assigning',
+        );
+    }
     core.assignSource({ source_id, revision: String(revision), entity: target });
-    state.bind({ source_id, revision, entity: target });
+    const binding = state.bind({ source_id, revision, entity: target, segment_ids });
     const classification = classification_id
       ? state.classification(classification_id)
       : state
@@ -309,14 +402,14 @@ export function createKnowledgeUnit({
       state.saveClassification({ ...classification, status: 'resolved', entity: target });
     const job = jobs.enqueue({
       kind: 'analyze',
-      args: { source_id, revision: String(revision), entity: target },
+      args: { source_id, revision: String(revision), entity: binding.entity },
       idempotencyKey: `assignment:${stableId(source_id, String(revision), entityKey(target))}`,
     });
     if (['failed', 'cancelled'].includes(job.status)) jobs.retry(job.id);
     refreshPlan();
     return { job: jobs.getJob(job.id) };
   }
-  function resolveClassification({ id, entity: input }) {
+  function resolveClassification({ id, entity: input, segment_ids }) {
     const item = state.classification(id);
     if (!item || item.status === 'obsolete')
       throw new KnowledgeError('CLASSIFICATION_NOT_FOUND', 'Select a current classification');
@@ -329,9 +422,25 @@ export function createKnowledgeUnit({
           item.suggested_entities.find((row) => entityKey(row.entity) === entityKey(target))
             ?.aliases ?? [],
       });
-    return assignSource({ ...item, entity: target, classification_id: id });
+    return assignSource({ ...item, entity: target, classification_id: id, segment_ids });
   }
-  async function analyze({ source_id, revision, entity: input, reparse = false, question_id }) {
+  async function analyze(args) {
+    try {
+      return await analyzeCycle(args);
+    } finally {
+      guard();
+      // A built-in source uses at most 20 visual and 30 extraction calls.
+      // Flush each source so long learn/sync jobs do not exceed the 100-call window.
+      if (provider?.getMetrics) state.saveMetrics(provider.getMetrics());
+    }
+  }
+  async function analyzeCycle({
+    source_id,
+    revision,
+    entity: input,
+    reparse = false,
+    question_id,
+  }) {
     guard();
     ensureFreshMemory();
     const targets = input
@@ -365,8 +474,22 @@ export function createKnowledgeUnit({
     const rows = [];
     for (const target of targets) {
       guard();
-      const outcome = await core.analyzeSource({ source_id, revision, entity: target, reparse });
+      const scope = state
+        .bindings(source_id, revision)
+        .find((row) => entityKey(row.entity) === entityKey(target))?.segment_ids;
+      const outcome = await core.analyzeSource({
+        source_id,
+        revision,
+        entity: target,
+        reparse,
+        segment_ids: scope,
+        question_context:
+          state.catalog(source_id)?.question_context_entity_key === entityKey(target)
+            ? state.catalog(source_id).question_context
+            : undefined,
+      });
       guard();
+      if (provider?.getMetrics) state.saveMetrics(provider.getMetrics());
       rows.push({ entity: target, status: outcome.status });
       if (question_id && outcome.status === 'analyzed') {
         const question = allQuestions(target).questions.find((row) => row.id === question_id);
@@ -651,7 +774,121 @@ export function createKnowledgeUnit({
       library: libraryStatus(),
     };
   }
+  const graph = openKnowledgeGraph({
+    databasePath,
+    enterpriseId: principal.enterpriseId,
+    actorId: principal.actorId,
+    writeGuard,
+    resolveEntity: entity,
+    getKnowledge: knowledge,
+    listEntities: state.listEntities,
+    now,
+  });
+  const interview = createInterviewAgent({
+    databasePath,
+    principal,
+    writeGuard,
+    now,
+    resolveEntity: entity,
+    getKnowledge: knowledge,
+    getQuestions: allQuestions,
+    getMemory: (target) => ({
+      ...knowledge(target).learning,
+      registered_aliases: state.getEntity(entityKey(target))?.aliases ?? [],
+    }),
+    getJob: jobs.getJob,
+    ingestAnswer: ({
+      entity: target,
+      text,
+      request_id,
+      question_id,
+      session_id,
+      question_context,
+    }) =>
+      upload(
+        {
+          filename: `interview-${session_id}.txt`,
+          media_type: 'text/plain',
+          base64: Buffer.from(text).toString('base64'),
+          entity: target,
+          request_id,
+          question_id,
+        },
+        { acceptedInterview: true, questionContext: question_context },
+      ),
+  });
+  async function diagnose({ verifyCapabilities = false } = {}) {
+    if (typeof verifyCapabilities !== 'boolean')
+      throw new KnowledgeError('INVALID_INPUT', 'verifyCapabilities must be boolean');
+    const checkedLibrary = library
+      ? {
+          listDocuments: async () => {
+            const documents = await core.listLibraryDocuments();
+            guard();
+            core.reconcileLibrarySources({ documents });
+            return documents;
+          },
+        }
+      : undefined;
+    const report = await probeProcessors({
+      provider,
+      parserOptions,
+      library: checkedLibrary,
+      verifyCapabilities,
+    });
+    guard();
+    if (
+      library &&
+      report.processors.some((row) => row.capability === 'library' && row.reachable === false)
+    ) {
+      core.suspendLibrarySources({ reason: 'The explicit library diagnostic failed' });
+      state.setMeta('library', {
+        ...state.meta('library'),
+        status: 'unavailable',
+        error_code: 'LIBRARY_PROBE_FAILED',
+        checked_at: nowISO(),
+      });
+    }
+    state.setMeta('diagnostics', report);
+    return report;
+  }
+  async function evaluate(args = {}, options = {}) {
+    const report = await runEvaluation({
+      mode: args.mode ?? 'fixture',
+      provider,
+      parserOptions,
+      ...options,
+      writeGuard,
+    });
+    guard();
+    state.setMeta('evaluation', report);
+    return report;
+  }
+  async function executeJob(job, options) {
+    try {
+      if (job.kind === 'sync') return await sync(options);
+      if (job.kind === 'analyze') return await analyze(job.args);
+      if (job.kind === 'learn') return await learn(job.args, options);
+      if (job.kind === 'diagnose') return await diagnose(job.args);
+      if (job.kind === 'evaluate') return await evaluate(job.args, options);
+      throw new KnowledgeError('UNKNOWN_JOB', 'Unknown job kind');
+    } finally {
+      guard();
+      if (provider?.getMetrics) state.saveMetrics(provider.getMetrics());
+    }
+  }
   return {
+    graph,
+    graphPredicates: () => structuredClone(GRAPH_PREDICATES),
+    interview,
+    profiles: listKnowledgeProfiles,
+    diagnostics: () => ({
+      report: state.meta('diagnostics') ?? null,
+      metrics: state.metrics(),
+    }),
+    evaluation: () => state.meta('evaluation') ?? null,
+    diagnose,
+    evaluate,
     importLegacyEntities,
     registerEntity,
     knowledge,
@@ -708,18 +945,19 @@ export function createKnowledgeUnit({
       extract: Boolean(provider?.extract),
       transcribe: Boolean(provider?.transcribe || parserOptions.transcribe),
       vision: Boolean(provider?.describeImage || parserOptions.describeImage),
+      page_vision: Boolean(provider?.describePage || parserOptions.describePage),
       library: Boolean(library),
     }),
-    audit: () => ({ core: core.audit(), unit: state.audit(), jobs: jobs.listEvents() }),
-    executeJob: (job, options) =>
-      job.kind === 'sync'
-        ? sync(options)
-        : job.kind === 'analyze'
-          ? analyze(job.args)
-          : job.kind === 'learn'
-            ? learn(job.args, options)
-            : Promise.reject(new KnowledgeError('UNKNOWN_JOB', 'Unknown job kind')),
+    audit: () => ({
+      core: core.audit(),
+      unit: state.audit(),
+      graph: graph.audit(),
+      jobs: jobs.listEvents(),
+    }),
+    executeJob,
     close: () => {
+      interview.close();
+      graph.close();
       state.close();
       core.close();
     },

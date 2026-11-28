@@ -78,7 +78,7 @@ const requestId = text(
   'Stable per-actor identifier for retrying this exact action. Reuse with different content is rejected.',
 );
 const reason = text(2000);
-const jobKinds = { type: 'string', enum: ['sync', 'analyze', 'learn'] };
+const jobKinds = { type: 'string', enum: ['sync', 'analyze', 'learn', 'diagnose', 'evaluate'] };
 
 const schemas = {
   ErrorResponse: object(
@@ -282,7 +282,11 @@ const schemas = {
     ['id', 'kind', 'args', 'interval_ms', 'enabled', 'next_run_at', 'max_attempts', 'updated_at'],
   ),
   RegisterEntity: object(
-    { entity: ref('EntityInput'), aliases: array(text(200), { maxItems: 30 }) },
+    {
+      entity: ref('EntityInput'),
+      aliases: array(text(200), { maxItems: 30 }),
+      profile_id: text(100),
+    },
     ['entity'],
   ),
   Upload: object(
@@ -310,14 +314,36 @@ const schemas = {
     },
   ),
   AssignSource: object(
-    { ...sourceReference, entity: entitySelector, classification_id: text(200) },
+    {
+      ...sourceReference,
+      entity: entitySelector,
+      classification_id: text(200),
+      segment_ids: {
+        anyOf: [
+          array(text(128), { minItems: 1, maxItems: 1000, uniqueItems: true }),
+          { type: 'null' },
+        ],
+      },
+    },
     ['source_id', 'revision', 'entity'],
   ),
   RetireSource: object({ ...sourceReference, reason }, ['source_id', 'reason'], {
     description:
       'Omitting revision retires all known versions and prevents a later import from silently reactivating the source.',
   }),
-  ResolveClassification: object({ id: text(200), entity: ref('EntityInput') }, ['id', 'entity']),
+  ResolveClassification: object(
+    {
+      id: text(200),
+      entity: ref('EntityInput'),
+      segment_ids: {
+        anyOf: [
+          array(text(128), { minItems: 1, maxItems: 1000, uniqueItems: true }),
+          { type: 'null' },
+        ],
+      },
+    },
+    ['id', 'entity'],
+  ),
   ReviewFact: object(
     {
       entity: entitySelector,
@@ -405,6 +431,62 @@ const schemas = {
       ],
     },
   ),
+  InterviewCreate: object(
+    {
+      entity: entitySelector,
+      request_id: requestId,
+      goal_fields: array(text(600), { maxItems: 32 }),
+    },
+    ['entity'],
+  ),
+  InterviewAction: object({ session_id: text(200), expected_version: integer(1), reason }, [
+    'session_id',
+    'expected_version',
+  ]),
+  InterviewReply: object(
+    {
+      session_id: text(200),
+      expected_version: integer(1),
+      question_id: text(200),
+      text: text(20000),
+      request_id: requestId,
+    },
+    ['session_id', 'expected_version', 'question_id', 'text', 'request_id'],
+  ),
+  InterviewFeedback: object(
+    {
+      session_id: text(200),
+      expected_version: integer(1),
+      field: text(600),
+      outcome: { enum: ['prioritize', 'later', 'clear', 'helpful', 'not_helpful'] },
+      reason,
+    },
+    ['session_id', 'expected_version', 'outcome'],
+  ),
+  GraphPropose: object(
+    {
+      subject: entitySelector,
+      predicate: text(100),
+      object: object({ type: text(100), id: text(200), label: text(2000) }, ['type']),
+      evidence: array(
+        object({ entity: entitySelector, fact_id: text(200) }, ['entity', 'fact_id']),
+        { minItems: 1, maxItems: 8 },
+      ),
+      reason,
+      origin: { enum: ['human', 'model'] },
+      request_id: requestId,
+    },
+    ['subject', 'predicate', 'object', 'evidence', 'reason'],
+  ),
+  GraphReview: object(
+    {
+      id: text(200),
+      action: { enum: ['confirm', 'reject', 'withdraw'] },
+      reason,
+      request_id: requestId,
+    },
+    ['id', 'action', 'reason'],
+  ),
   JobAction: object({ id: text(200) }, ['id']),
   PutSchedule: object(
     {
@@ -428,7 +510,7 @@ export const openapi = {
   openapi: '3.1.0',
   info: {
     title: 'Buyersite independent knowledge unit',
-    version: '1.0.0',
+    version: '1.1.0',
     description:
       'An independently hosted, tenant-bound knowledge unit. The host configures the enterprise, actors, model processors and library adapter. All /v1 routes require a bearer credential. Roles are cumulative: viewer reads, operator imports/schedules, reviewer confirms/corrects/answers. Generic login assets and /healthz contain no private tenant data. Responses use Cache-Control: no-store. JSON requests are limited to 256 KiB except /v1/uploads (35 MiB); credentials or host identity cannot be supplied in request bodies.',
   },
@@ -529,6 +611,84 @@ export const openapi = {
           'Supply entity for a registered source association; omit it to inspect the internal intake association.',
       }),
     },
+    '/v1/profiles': {
+      get: get('Available company/product learning goals', {
+        parameters: [{ name: 'type', in: 'query', schema: { enum: ['company', 'product'] } }],
+      }),
+    },
+    '/v1/diagnostics': {
+      get: get('Latest persisted connection checks; null report means not checked'),
+    },
+    '/v1/evaluation': {
+      get: get('Latest labelled evaluation report or null', {
+        schema: { type: ['object', 'null'] },
+      }),
+    },
+    '/v1/graph': {
+      get: get('Evidence-backed knowledge relationships', {
+        parameters: [
+          { ...entityParameter, required: false },
+          { name: 'includeCandidates', in: 'query', schema: { type: 'boolean' } },
+          { name: 'includeHistory', in: 'query', schema: { type: 'boolean' } },
+          { name: 'limit', in: 'query', schema: integer(1, 100) },
+          { name: 'offset', in: 'query', schema: integer(0, 5000) },
+          { name: 'entity_offset', in: 'query', schema: integer(0, 1000) },
+        ],
+        description:
+          'Default reads exclude unconfirmed, conflicting, stale and withdrawn relationships. History retains clearly labelled evidence snapshots. Descriptor nodes preserve complete field statements, including conditions and negations.',
+      }),
+    },
+    '/v1/graph/predicates': {
+      get: get('Supported relationship predicates and required evidence fields'),
+    },
+    '/v1/graph/propose': {
+      post: post('Propose a relationship with scoped supporting facts', 'GraphPropose'),
+    },
+    '/v1/graph/review': {
+      post: post('Review a proposed relationship with current confirmed evidence', 'GraphReview', {
+        role: 'reviewer',
+      }),
+    },
+    '/v1/interviews': {
+      get: get('Actor-owned persistent interviews', {
+        role: 'operator',
+        parameters: [{ ...entityParameter, required: false }],
+      }),
+      post: post('Start an interview from current knowledge gaps', 'InterviewCreate'),
+    },
+    '/v1/interview': {
+      get: get('Read a saved interview without advancing its state', {
+        role: 'operator',
+        parameters: [queryText('session_id', 200)],
+      }),
+    },
+    '/v1/interview/memory': {
+      get: get(
+        'Separated current facts, corrections, aliases, unverified dialogue and strategy layers',
+        { role: 'operator', parameters: [queryText('session_id', 200)] },
+      ),
+    },
+    '/v1/interview/advance': {
+      post: post('Refresh job/review status and choose the next question', 'InterviewAction'),
+    },
+    '/v1/interview/reply': {
+      post: post(
+        'Persist an unverified answer and enqueue extraction through an idempotent outbox',
+        'InterviewReply',
+      ),
+    },
+    '/v1/interview/pause': {
+      post: post('Pause without completing unresolved questions', 'InterviewAction'),
+    },
+    '/v1/interview/resume': {
+      post: post('Resume using current source-aware knowledge', 'InterviewAction'),
+    },
+    '/v1/interview/feedback': {
+      post: post(
+        'Remember interview priorities without changing knowledge facts',
+        'InterviewFeedback',
+      ),
+    },
     '/v1/plan': { get: get('Prioritized learning plan and concrete missing materials') },
     '/v1/conversation': {
       get: get('Persisted follow-up conversation and current questions', {
@@ -541,7 +701,7 @@ export const openapi = {
         schema: object({ items: array(ref('Job')) }, ['items']),
       }),
       post: post(
-        'Enqueue sync, analyze or learn with an actor-scoped idempotency key',
+        'Enqueue sync, analyze, learn, diagnose or evaluate with an actor-scoped idempotency key',
         'EnqueueJob',
         { schema: ref('Job') },
       ),

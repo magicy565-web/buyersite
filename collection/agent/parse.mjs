@@ -11,6 +11,9 @@ export const PARSE_LIMITS = Object.freeze({
   expandedZipBytes: 100 * 1024 * 1024,
   subprocessMilliseconds: 60_000,
   subprocessOutputBytes: 4 * 1024 * 1024,
+  pageVisionPages: 20,
+  pageRenderBytes: 2 * 1024 * 1024,
+  pageVisionCharacters: 20_000,
 });
 
 export class ParseError extends Error {
@@ -192,9 +195,15 @@ function runDocumentParser(asset, kind, options) {
     );
   }
   const budget =
-    kind === 'pdf' ? PARSE_LIMITS.pdfSubprocessMilliseconds : PARSE_LIMITS.subprocessMilliseconds;
+    kind === 'pdf-page'
+      ? Math.max(1, Math.min(30_000, options._budgetMs ?? 30_000))
+      : kind === 'pdf'
+        ? PARSE_LIMITS.pdfSubprocessMilliseconds
+        : PARSE_LIMITS.subprocessMilliseconds;
+  const arguments_ = [SCRIPT, '--format', kind, '--ocr-language', language];
+  if (kind === 'pdf-page') arguments_.push('--page', String(options._page));
   return new Promise((resolve, reject) => {
-    const child = spawn(executable, [SCRIPT, '--format', kind, '--ocr-language', language], {
+    const child = spawn(executable, arguments_, {
       shell: false,
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
@@ -316,16 +325,17 @@ function runDocumentParser(asset, kind, options) {
   });
 }
 
-async function invokeHook(hook, asset, processor) {
+async function invokeHook(hook, asset, processor, milliseconds = 120_000) {
   let timer;
+  const controller = new AbortController();
   try {
     return await Promise.race([
-      Promise.resolve().then(() => hook(asset)),
+      Promise.resolve().then(() => hook({ ...asset, signal: controller.signal })),
       new Promise((_, reject) => {
-        timer = setTimeout(
-          () => reject(new ParseError('PROCESSOR_TIMEOUT', `${processor} exceeded 120 seconds.`)),
-          120_000,
-        );
+        timer = setTimeout(() => {
+          controller.abort();
+          reject(new ParseError('PROCESSOR_TIMEOUT', `${processor} exceeded its time budget.`));
+        }, milliseconds);
       }),
     ]);
   } finally {
@@ -346,6 +356,35 @@ function checkedText(value, processor) {
   return value;
 }
 
+function processorHints(options) {
+  const result = {};
+  if (options.language != null) {
+    if (
+      typeof options.language !== 'string' ||
+      !options.language.trim() ||
+      options.language.length > 80
+    )
+      throw new ParseError(
+        'INVALID_LANGUAGE',
+        'language must be a nonempty host-configured hint of at most 80 characters.',
+      );
+    result.language = options.language;
+  }
+  if (options.glossary != null) {
+    if (
+      !Array.isArray(options.glossary) ||
+      options.glossary.length > 100 ||
+      options.glossary.some((term) => typeof term !== 'string' || !term.trim() || term.length > 100)
+    )
+      throw new ParseError(
+        'INVALID_GLOSSARY',
+        'glossary must contain at most 100 nonempty terms of at most 100 characters.',
+      );
+    result.glossary = [...options.glossary];
+  }
+  return result;
+}
+
 async function transcribeAsset(asset, transcribe) {
   if (typeof transcribe !== 'function') {
     return missing(
@@ -357,12 +396,12 @@ async function transcribeAsset(asset, transcribe) {
   let response;
   try {
     response = await invokeHook(transcribe, asset, 'Transcription');
-  } catch (error) {
+  } catch {
     result.status = 'needs_processor';
     result.missing_processors.push('transcription');
     result.warnings.push({
       code: 'TRANSCRIPTION_FAILED',
-      message: `Transcription failed: ${error.message}`,
+      message: 'Transcription failed or timed out; check the configured processor.',
     });
     return result;
   }
@@ -395,7 +434,23 @@ async function transcribeAsset(asset, transcribe) {
       locator.start_ms = entry.start_ms;
       locator.end_ms = entry.end_ms;
     } else hasUntimed = true;
-    result.segments.push({ id: `a${index + 1}`, text, locator, method: 'transcription' });
+    const structure = { kind: 'audio', region_id: `audio:a${index + 1}` };
+    if (entry.speaker != null) {
+      if (typeof entry.speaker !== 'string' || !entry.speaker.trim() || entry.speaker.length > 100)
+        throw new ParseError(
+          'INVALID_SPEAKER',
+          'Returned speaker labels must be nonempty strings of at most 100 characters.',
+        );
+      locator.speaker = entry.speaker;
+      structure.speaker = entry.speaker;
+    }
+    result.segments.push({
+      id: `a${index + 1}`,
+      text,
+      locator,
+      method: 'transcription',
+      structure,
+    });
   }
   if (hasUntimed) {
     result.warnings.push({
@@ -462,10 +517,225 @@ async function addImageDescription(asset, result, describeImage) {
     result.missing_processors.push('image_vision');
     result.warnings.push({
       code: 'IMAGE_VISION_FAILED',
-      message: `Image interpretation failed: ${error.message}`,
+      message: 'Image interpretation failed or timed out; check the configured processor.',
     });
     result.status = result.segments.length ? 'partial' : 'needs_processor';
   }
+  return result;
+}
+
+function pageVisionOptions(options) {
+  const pages = options.pageVisionMaxPages ?? 8;
+  const budget = options.pageVisionBudgetMs ?? 120_000;
+  if (!Number.isInteger(pages) || pages < 0 || pages > PARSE_LIMITS.pageVisionPages)
+    throw new ParseError(
+      'INVALID_PAGE_VISION_LIMIT',
+      `pageVisionMaxPages must be between 0 and ${PARSE_LIMITS.pageVisionPages}.`,
+    );
+  if (!Number.isInteger(budget) || budget < 1000 || budget > 180_000)
+    throw new ParseError('INVALID_PAGE_VISION_BUDGET', 'pageVisionBudgetMs must be 1–180 seconds.');
+  return { pages, budget };
+}
+
+function visualObservation(response) {
+  let text = checkedText(typeof response === 'string' ? response : response?.text, 'Page vision');
+  const observations = [];
+  const uncertainties = [];
+  if (response?.observations != null) {
+    if (!Array.isArray(response.observations) || response.observations.length > 50)
+      throw new ParseError(
+        'INVALID_PROCESSOR_OUTPUT',
+        'Page vision must return at most 50 observations.',
+      );
+    for (const item of response.observations) {
+      if (
+        !['visible_text', 'visual_observation', 'table', 'diagram', 'uncertainty'].includes(
+          item?.kind,
+        ) ||
+        typeof item.text !== 'string' ||
+        !item.text.trim() ||
+        item.text.length > 2000
+      )
+        throw new ParseError(
+          'INVALID_PROCESSOR_OUTPUT',
+          'Page vision returned an invalid bounded observation.',
+        );
+      observations.push({ kind: item.kind, text: item.text });
+      if (!text.includes(item.text)) text += `\n${item.text}`;
+    }
+  }
+  if (response?.uncertainties != null) {
+    if (
+      !Array.isArray(response.uncertainties) ||
+      response.uncertainties.length > 20 ||
+      response.uncertainties.some(
+        (item) => typeof item !== 'string' || !item.trim() || item.length > 1000,
+      )
+    )
+      throw new ParseError(
+        'INVALID_PROCESSOR_OUTPUT',
+        'Page vision returned invalid uncertainty notes.',
+      );
+    uncertainties.push(...response.uncertainties);
+  }
+  if (characterCount(text) > PARSE_LIMITS.pageVisionCharacters)
+    throw new ParseError(
+      'TEXT_LIMIT',
+      `Page vision exceeds ${PARSE_LIMITS.pageVisionCharacters} characters per page.`,
+    );
+  return { text, observations, uncertainties };
+}
+
+async function addPageDescriptions(asset, result, options) {
+  const limits = pageVisionOptions(options);
+  const pages = (result.pages ?? []).filter((page) => page.needs_visual_review);
+  if (!pages.length) return result;
+  const describePage = options.describePage ?? options.describeImage;
+  const deadline = Date.now() + limits.budget;
+  let attempted = 0;
+  let incomplete = false;
+  for (const page of pages) {
+    if (typeof describePage !== 'function') {
+      page.visual_status = 'unavailable';
+      incomplete = true;
+      continue;
+    }
+    if (attempted >= limits.pages || Date.now() >= deadline) {
+      page.visual_status = 'skipped_budget';
+      incomplete = true;
+      result.warnings.push({
+        code: 'PAGE_VISION_BUDGET',
+        message: `Page ${page.page}: visual review was skipped because the page or time budget was exhausted; supply a smaller excerpt.`,
+      });
+      continue;
+    }
+    attempted += 1;
+    try {
+      const rendered = await runDocumentParser(asset, 'pdf-page', {
+        ...options,
+        _page: page.page,
+        _budgetMs: Math.min(30_000, deadline - Date.now()),
+      });
+      const render = rendered.render;
+      if (
+        !render ||
+        render.page !== page.page ||
+        render.media_type !== 'image/png' ||
+        typeof render.base64 !== 'string' ||
+        render.base64.length > Math.ceil((PARSE_LIMITS.pageRenderBytes * 4) / 3) + 4
+      )
+        throw new ParseError(
+          'PDF_RENDER_FAILED',
+          'The PDF page renderer did not return a bounded image.',
+        );
+      const bytes = Buffer.from(render.base64, 'base64');
+      if (!bytes.length || bytes.length > PARSE_LIMITS.pageRenderBytes)
+        throw new ParseError('PDF_RENDER_LIMIT', 'The rendered page image exceeds its byte limit.');
+      if (Date.now() >= deadline)
+        throw new ParseError('PROCESSOR_TIMEOUT', 'Page review exceeded its time budget.');
+      const sourceText = result.segments
+        .filter((segment) => page.text_segment_ids.includes(segment.id))
+        .map((segment) => segment.text)
+        .join('\n');
+      const response = await invokeHook(
+        describePage,
+        {
+          filename: asset.filename,
+          media_type: 'image/png',
+          bytes,
+          page: page.page,
+          text: sourceText,
+          ...processorHints(options),
+        },
+        'Page vision',
+        Math.min(120_000, deadline - Date.now()),
+      );
+      const observation = visualObservation(response);
+      const characters =
+        result.segments.reduce((sum, segment) => sum + characterCount(segment.text), 0) +
+        characterCount(observation.text);
+      if (characters > PARSE_LIMITS.textCharacters)
+        throw new ParseError(
+          'TEXT_LIMIT',
+          'Page text and visual observations exceed the extracted text limit.',
+        );
+      result.segments.push({
+        id: `p${page.page}-vision`,
+        text: observation.text,
+        locator: { kind: 'page', page: page.page },
+        method: 'vision',
+        structure: {
+          kind: 'page',
+          region_id: page.region_id,
+          page: page.page,
+          text_segment_ids: [...page.text_segment_ids],
+          observations: observation.observations,
+          uncertainties: observation.uncertainties,
+          rendered_width: render.width,
+          rendered_height: render.height,
+        },
+      });
+      page.visual_status = observation.uncertainties.length
+        ? 'observed_with_uncertainty'
+        : 'observed';
+      result.warnings = result.warnings.filter(
+        (warning) =>
+          !(
+            warning.code === 'PDF_IMAGES_NOT_OCRD' &&
+            warning.message.startsWith(`Page ${page.page}:`)
+          ),
+      );
+      result.warnings.push({
+        code: 'PAGE_VISION_UNVERIFIED',
+        message: `Page ${page.page}: visual observations are model output, not verified specifications; fine print, complex tables and diagrams may require a clearer source.`,
+      });
+      if (observation.uncertainties.length) {
+        incomplete = true;
+        result.warnings.push({
+          code: 'PAGE_VISION_UNCERTAIN',
+          message: `Page ${page.page}: the visual processor reported ${observation.uncertainties.length} unresolved observations.`,
+        });
+      }
+    } catch (error) {
+      if (
+        error instanceof ParseError &&
+        ['TEXT_LIMIT', 'INVALID_PROCESSOR_OUTPUT'].includes(error.code)
+      )
+        throw error;
+      page.visual_status = 'failed';
+      incomplete = true;
+      result.warnings.push({
+        code: 'PAGE_VISION_FAILED',
+        message: `Page ${page.page}: visual review failed or timed out; the extracted text and original page remain available.`,
+      });
+    }
+  }
+  if (typeof describePage !== 'function') {
+    if (!result.missing_processors.includes('page_vision'))
+      result.missing_processors.push('page_vision');
+    result.warnings.push({
+      code: 'PAGE_VISION_UNAVAILABLE',
+      message: `Visual review is unavailable for PDF pages ${pages.map((page) => page.page).join(', ')}. OCR and embedded text do not establish the meaning of images or diagrams.`,
+    });
+  }
+  // Retain all non-visual parser failures even when a model can describe the page.
+  const nonVisualIncomplete =
+    result.status !== 'ready' &&
+    result.warnings.some(
+      (warning) =>
+        ![
+          'PDF_IMAGES_NOT_OCRD',
+          'OCR_UNVERIFIED',
+          'PAGE_VISION_UNVERIFIED',
+          'PAGE_STRUCTURE_LIMIT',
+        ].includes(warning.code),
+    );
+  result.status =
+    incomplete || result.missing_processors.length || nonVisualIncomplete
+      ? result.segments.length
+        ? 'partial'
+        : 'needs_processor'
+      : 'ready';
   return result;
 }
 
@@ -477,9 +747,11 @@ async function addImageDescription(asset, result, describeImage) {
  */
 export async function parseAsset(input, options = {}) {
   const asset = validateAsset(input);
+  const hints = processorHints(options);
   const kind = assetKind(asset);
+  if (kind === 'pdf') pageVisionOptions(options);
   if (kind === 'text') return textResult(asset);
-  if (kind === 'audio') return transcribeAsset(asset, options.transcribe);
+  if (kind === 'audio') return transcribeAsset({ ...asset, ...hints }, options.transcribe);
   if (kind === 'unsupported') {
     return missing(
       'format_converter',
@@ -487,5 +759,12 @@ export async function parseAsset(input, options = {}) {
     );
   }
   const result = await runDocumentParser(asset, kind, options);
-  return kind === 'image' ? addImageDescription(asset, result, options.describeImage) : result;
+  if (kind === 'pdf') return addPageDescriptions(asset, result, options);
+  return kind === 'image'
+    ? addImageDescription(
+        { ...asset, media_type: result.media_type ?? asset.media_type, ...hints },
+        result,
+        options.describeImage,
+      )
+    : result;
 }

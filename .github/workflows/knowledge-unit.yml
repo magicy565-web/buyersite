@@ -1,0 +1,62 @@
+name: Independent knowledge unit
+
+on:
+  push:
+    branches: [main]
+    paths: ['collection/**', '.github/workflows/knowledge-unit.yml']
+  pull_request:
+    paths: ['collection/**', '.github/workflows/knowledge-unit.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: knowledge-unit-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24.22.3'
+      - name: Install document and Chinese OCR dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y tesseract-ocr tesseract-ocr-eng tesseract-ocr-chi-sim
+          python3 -m venv /tmp/knowledge-python
+          /tmp/knowledge-python/bin/pip install -r collection/agent/requirements.txt
+          echo '/tmp/knowledge-python/bin' >> "$GITHUB_PATH"
+      - name: Verify the standalone package without the host app
+        run: |
+          cp -R collection /tmp/knowledge-unit
+          cd /tmp/knowledge-unit
+          npm test
+          node unit/evaluate-cli.mjs --output /tmp/knowledge-fixture-report.json
+      - uses: pnpm/action-setup@v4
+        with:
+          version: '11.25.0'
+      - name: Install browser verification dependencies
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install --with-deps chromium
+      - name: Verify desktop and mobile management flows
+        env:
+          KNOWLEDGE_UI_ARTIFACT_DIR: .generated/knowledge-unit-ui
+        run: node collection/unit/ui-acceptance.mjs
+      - name: Preserve verification evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: knowledge-unit-evidence
+          path: |
+            .generated/knowledge-unit-ui/
+            /tmp/knowledge-fixture-report.json
+          retention-days: 7
+          if-no-files-found: ignore

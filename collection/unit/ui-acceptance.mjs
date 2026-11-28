@@ -95,12 +95,25 @@ function checked(name) {
   report.push(name);
   console.log('PASS ' + name);
 }
+async function runQueuedKind(kind) {
+  const job = server.jobs.listJobs().find((row) => row.kind === kind);
+  assert.ok(job, `Expected a queued ${kind} job`);
+  for (
+    let attempt = 0;
+    attempt < 10 && server.jobs.getJob(job.id).status !== 'succeeded';
+    attempt++
+  )
+    await worker.runOnce();
+  assert.equal(server.jobs.getJob(job.id).status, 'succeeded');
+}
 async function nav(name) {
   const keys = {
     工作概览: 'overview',
     资料库: 'materials',
     企业与产品: 'entities',
     待补充: 'questions',
+    学习访谈: 'interview',
+    知识关系: 'graph',
     任务记录: 'jobs',
     运行设置: 'settings',
   };
@@ -304,12 +317,173 @@ try {
   await expect(page.locator('#action-dialog')).not.toBeVisible();
   await expect(syncRow.getByText('排队中', { exact: true })).toBeVisible();
   checked('durable queued job cancellation and explicit retry');
+  await nav('企业与产品');
+  await page.getByRole('button', { name: '添加企业 / 产品', exact: true }).first().click();
+  await page.getByLabel('对象类型').selectOption('product');
+  await page.getByLabel('显示名称').fill('B200 访谈样品');
+  await page.getByLabel('稳定标识').fill('B200');
+  await page.getByLabel('学习目标', { exact: true }).selectOption('product.application');
+  await page.getByRole('button', { name: '添加对象', exact: true }).click();
+  await expect(page.locator('#action-dialog')).not.toBeVisible();
+  await nav('学习访谈');
+  await page.getByRole('button', { name: '学习目标与别名', exact: true }).click();
+  await expect(page.getByLabel('学习目标', { exact: true })).toHaveValue('product.application');
+  await page.getByLabel('已确认的别名').fill('访谈乙型');
+  await page.getByRole('button', { name: '保存', exact: true }).click();
+  await expect(page.locator('#action-dialog')).not.toBeVisible();
+  await page.getByRole('button', { name: '开始新访谈', exact: true }).click();
+  await expect(page.getByRole('button', { name: '回答这个问题' })).toBeVisible();
+  await page.getByRole('button', { name: '回答这个问题' }).click();
+  await page.getByLabel('你的回答', { exact: true }).fill('材质：铝合金，标准版本');
+  await page.getByRole('button', { name: '提交回答', exact: true }).click();
+  await expect(page.locator('#action-dialog')).not.toBeVisible();
+  const interviewJob = server.jobs.listJobs().find((job) => job.args.entity?.id === 'B200');
+  assert.ok(interviewJob);
+  for (
+    let attempt = 0;
+    attempt < 5 && server.jobs.getJob(interviewJob.id).status !== 'succeeded';
+    attempt++
+  )
+    await worker.runOnce();
+  assert.equal(server.jobs.getJob(interviewJob.id).status, 'succeeded');
+  await page.getByRole('button', { name: '更新进度 / 下一问', exact: true }).click();
+  await expect(page.getByRole('button', { name: '核对候选知识', exact: true })).toBeVisible();
+  checked('goal selection, alias editing, and interview answer become a durable candidate review');
+  await page.getByRole('button', { name: '核对候选知识', exact: true }).click();
+  await expect(page.locator('.fact-value', { hasText: '铝合金，标准版本' })).toBeVisible();
+  await page
+    .locator('.fact')
+    .filter({ hasText: '铝合金，标准版本' })
+    .getByRole('button', { name: '确认', exact: true })
+    .click();
+  await page.getByRole('button', { name: '确认知识', exact: true }).click();
+  await expect(page.locator('#action-dialog')).not.toBeVisible();
+  await nav('学习访谈');
+  await page.getByRole('button', { name: '更新进度 / 下一问', exact: true }).click();
+  await expect(page.getByRole('heading', { name: /这个型号的起订量是多少/ })).toBeVisible();
+  await page.getByRole('button', { name: '暂停访谈', exact: true }).click();
+  await expect(page.getByRole('button', { name: '继续访谈', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '继续访谈', exact: true }).click();
+  await expect(page.getByRole('button', { name: '回答这个问题' })).toBeVisible();
+  await page.getByRole('button', { name: '查看学习记忆', exact: true }).click();
+  await expect(page.locator('#dialog-body')).toContainText('访谈乙型');
+  await expect(page.locator('#dialog-body')).toContainText('铝合金');
+  await page.locator('#dialog-close').click();
+  checked('review advances interview; pause/resume and separated learning memory are usable');
+  await page.getByRole('button', { name: '暂时不知道', exact: true }).click();
+  await expect(page.getByRole('button', { name: '继续访谈', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '继续访谈', exact: true }).click();
+  await expect(page.getByRole('heading', { name: /这个型号的起订量是多少/ })).toBeVisible();
+  checked('unknown answer pauses without losing the unanswered question and can resume');
+  await page.screenshot({ path: join(screenshotDir, 'interview-desktop.png'), fullPage: true });
+  const failedInterviewList = async (route) =>
+    route.fulfill({
+      status: 503,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        ok: false,
+        error: { code: 'TEST_UNAVAILABLE', message: 'Fixture list unavailable' },
+      }),
+    });
+  await page.route('**/v1/interviews?entity=product%3AA100', failedInterviewList);
+  await page.getByLabel('选择企业或产品', { exact: true }).selectOption('product:A100');
+  await expect(page.getByRole('button', { name: '回答这个问题' })).toHaveCount(0);
+  await expect(page.locator('#content')).not.toContainText('铝合金，标准版本');
+  await page.unroute('**/v1/interviews?entity=product%3AA100', failedInterviewList);
+  await page.getByLabel('选择企业或产品', { exact: true }).selectOption('product:B200');
+  await expect(page.getByRole('button', { name: '回答这个问题' })).toBeVisible();
+  let releaseInterview;
+  let interviewHeld = false;
+  let finishInterview;
+  let delayedFailure;
+  const finishedInterview = new Promise((resolve) => {
+    finishInterview = resolve;
+  });
+  const gate = new Promise((resolve) => {
+    releaseInterview = resolve;
+  });
+  const delayedInterview = async (route) => {
+    const response = await route.fetch();
+    interviewHeld = true;
+    await gate;
+    try {
+      await route.fulfill({ response });
+    } catch (error) {
+      delayedFailure = error;
+    } finally {
+      finishInterview();
+    }
+  };
+  await page.route('**/v1/interview?session_id=*', delayedInterview);
+  const selectedInterview = await page.getByLabel('选择访谈记录', { exact: true }).inputValue();
+  await page.getByLabel('选择访谈记录', { exact: true }).selectOption(selectedInterview);
+  await expect.poll(() => interviewHeld).toBe(true);
+  await page.getByLabel('选择企业或产品', { exact: true }).selectOption('product:A100');
+  await expect(page.getByRole('button', { name: '回答这个问题' })).toHaveCount(0);
+  releaseInterview();
+  await finishedInterview;
+  assert.equal(delayedFailure, undefined);
+  await page.unroute('**/v1/interview?session_id=*', delayedInterview);
+  await expect(page.locator('#content')).not.toContainText('铝合金，标准版本');
+  await page.getByLabel('选择企业或产品', { exact: true }).selectOption('product:B200');
+  await expect(page.getByRole('button', { name: '回答这个问题' })).toBeVisible();
+  checked('switching entities clears interviews even on list failure or a late detail response');
+  await nav('知识关系');
+  await expect(page.locator('tr').filter({ hasText: '铝合金，标准版本' })).toBeVisible();
+  await page.getByRole('button', { name: '添加有依据的关系' }).click();
+  await page
+    .getByLabel('依据与适用条件', { exact: true })
+    .fill('从当前确认的材质说明建立完整描述。');
+  await page.getByRole('button', { name: '保存候选关系' }).click();
+  await expect(page.locator('#action-dialog')).not.toBeVisible();
+  const candidateRelation = page.locator('tr').filter({ hasText: '待确认' });
+  await candidateRelation.getByRole('button', { name: '查看依据' }).click();
+  await page.getByRole('button', { name: '确认关系', exact: true }).click();
+  await expect(page.locator('#action-dialog')).not.toBeVisible();
+  await expect(
+    page.locator('tr').filter({ hasText: '已确认' }).getByText('已确认', { exact: true }),
+  ).toBeVisible();
+  await page
+    .locator('tr')
+    .filter({ has: page.getByText('已确认', { exact: true }) })
+    .getByRole('button', { name: '查看依据' })
+    .click();
+  await page.getByRole('button', { name: '撤回关系', exact: true }).click();
+  await expect(page.locator('#action-dialog')).not.toBeVisible();
+  await expect(page.locator('tr').getByText('已撤回', { exact: true })).toBeVisible();
+  checked(
+    'knowledge relationships preserve complete conditions and support proposal, confirmation, withdrawal',
+  );
+  await page.screenshot({ path: join(screenshotDir, 'graph-desktop.png'), fullPage: true });
+  await nav('运行设置');
+  await page.getByRole('button', { name: '运行合成流程验证', exact: true }).click();
+  await expect(page.locator('#notice')).toContainText('任务已加入队列');
+  await runQueuedKind('evaluate');
+  await refresh();
+  await expect(page.getByText(/6\/6 样例完全匹配/)).toBeVisible();
+  await page.getByRole('button', { name: '检查配置与连接', exact: true }).click();
+  await expect(page.locator('#notice')).toContainText('任务已加入队列');
+  await runQueuedKind('diagnose');
+  await refresh();
+  await expect(page.getByText('OCR 语言包', { exact: true })).toBeVisible();
+  await expect(page.getByText('已配置，尚未验证可用', { exact: true })).toBeVisible();
+  checked('queued evaluation and honest local/remote diagnostic status are visible');
+  await page.screenshot({ path: join(screenshotDir, 'diagnostics-desktop.png'), fullPage: true });
   await nav('工作概览');
   await page.screenshot({ path: join(screenshotDir, 'overview-desktop.png'), fullPage: true });
   await nav('企业与产品');
   await page.screenshot({ path: join(screenshotDir, 'knowledge-desktop.png'), fullPage: true });
   await page.setViewportSize({ width: 360, height: 800 });
-  for (const name of ['工作概览', '资料库', '企业与产品', '待补充', '任务记录', '运行设置']) {
+  for (const name of [
+    '工作概览',
+    '资料库',
+    '企业与产品',
+    '待补充',
+    '学习访谈',
+    '知识关系',
+    '任务记录',
+    '运行设置',
+  ]) {
     await nav(name);
     await expect
       .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
@@ -322,7 +496,9 @@ try {
   }
   await nav('企业与产品');
   await page.screenshot({ path: join(screenshotDir, 'knowledge-mobile.png'), fullPage: true });
-  checked('all six pages fit a 360px viewport without page overflow');
+  await nav('学习访谈');
+  await page.screenshot({ path: join(screenshotDir, 'interview-mobile.png'), fullPage: true });
+  checked('all eight pages fit a 360px viewport without page overflow');
   assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length), 0);
   checked('access token never stored in browser storage');
   await page.locator('#logout').click();
