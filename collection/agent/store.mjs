@@ -256,6 +256,14 @@ export function openKnowledgeStore({ path, enterpriseId, actorId, writeGuard }) 
           'SOURCE_VERSION_CONFLICT',
           'The same immutable source version has different bytes',
         );
+      if (
+        previous &&
+        stableId(previous.document_origin ?? null) !== stableId(asset.document_origin ?? null)
+      )
+        throw new KnowledgeError(
+          'SOURCE_ORIGIN_CONFLICT',
+          'The original document provenance of an immutable source cannot change',
+        );
       const policy = decode(
         db
           .prepare('SELECT data FROM ki_source_policies WHERE tenant=? AND id=?')

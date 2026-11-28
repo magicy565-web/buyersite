@@ -1,0 +1,23 @@
+services:
+  knowledge:
+    build: .
+    restart: unless-stopped
+    init: true
+    ports:
+      - "127.0.0.1:4318:4318"
+    env_file:
+      - path: ${KI_DEPLOY_ENV:?Set KI_DEPLOY_ENV to a private host env file}
+    environment:
+      KI_DATABASE_PATH: /data/knowledge.sqlite
+      KI_TOKENS_FILE: /run/secrets/knowledge-tokens.json
+      KI_HOST: 0.0.0.0
+      KI_PORT: "4318"
+    volumes:
+      - knowledge-data:/data
+      - ${KI_DEPLOY_TOKENS:?Set KI_DEPLOY_TOKENS to the private token file}:/run/secrets/knowledge-tokens.json:ro
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    stop_grace_period: 20s
+volumes:
+  knowledge-data:

@@ -39,6 +39,8 @@ jobs:
           cd /tmp/knowledge-unit
           npm test
           node unit/evaluate-cli.mjs --output /tmp/knowledge-fixture-report.json
+      - name: Build independent deployment image (no production secrets)
+        run: docker build -t buyersite-knowledge:ci collection
       - uses: pnpm/action-setup@v4
         with:
           version: '11.25.0'
