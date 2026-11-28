@@ -382,6 +382,7 @@ export function createEnterpriseLibraryAdapter({
       return {
         source_id: 'library:' + documentId,
         revision: String(entry.version),
+        document_revision: afterSource.document.revision,
         enterprise_id: enterpriseId,
         entity: associatedEntity,
         filename,

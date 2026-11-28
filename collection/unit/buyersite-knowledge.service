@@ -1,0 +1,24 @@
+[Unit]
+Description=Buyersite independent enterprise knowledge unit
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=knowledge
+Group=knowledge
+WorkingDirectory=/opt/buyersite/collection
+EnvironmentFile=/etc/buyersite-knowledge.env
+ExecStart=/usr/bin/node unit/cli.mjs start
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=20
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/buyersite-knowledge
+
+[Install]
+WantedBy=multi-user.target

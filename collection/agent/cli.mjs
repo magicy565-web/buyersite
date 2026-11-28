@@ -2,6 +2,7 @@ import { readFile, realpath, stat } from 'node:fs/promises';
 import { extname, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createInformationAgent } from './index.mjs';
+import { runLibraryCycle } from './cycle.mjs';
 import { createEnterpriseLibraryAdapter } from './library.mjs';
 import { createOpenAIProvider } from './provider.mjs';
 import { KnowledgeError, requireText, sha256 } from './contracts.mjs';
@@ -96,6 +97,7 @@ export async function runRequest(request, env = process.env) {
       });
     }
     const commands = {
+      'library-cycle': (args) => runLibraryCycle(agent, args),
       'list-library': agent.listLibraryDocuments,
       'ingest-library': agent.ingestLibraryDocument,
       analyze: agent.analyzeSource,

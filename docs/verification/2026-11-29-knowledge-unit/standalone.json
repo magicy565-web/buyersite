@@ -1,0 +1,13 @@
+{
+  "scope": "Copied collection directory, without repository root, node_modules, or JavaScript install",
+  "command": "npm test",
+  "exit_code": 0,
+  "counts": {
+    "tests": 176,
+    "pass": 176,
+    "fail": 0,
+    "skipped": 0
+  },
+  "runtime": "v24.22.3",
+  "production_services_tested": false
+}

@@ -59,6 +59,24 @@ export function validateAsset(asset, enterpriseId) {
       'Source bytes do not match the supplied SHA-256',
     );
   }
+  if (
+    asset.source_kind !== undefined &&
+    !['library', 'upload', 'user-answer'].includes(asset.source_kind)
+  )
+    throw new KnowledgeError('INVALID_SOURCE_KIND', 'Unknown source kind');
+  if (
+    asset.review_state != null &&
+    !['verified', 'unreviewed', 'rejected'].includes(asset.review_state)
+  )
+    throw new KnowledgeError('INVALID_INPUT', 'Unknown source review state');
+  if (
+    asset.document_revision !== undefined &&
+    (!Number.isSafeInteger(asset.document_revision) || asset.document_revision < 1)
+  )
+    throw new KnowledgeError(
+      'INVALID_INPUT',
+      'Document metadata revision must be a positive integer',
+    );
   return {
     source_id: requireText(asset.source_id, 'source_id', 256),
     revision: requireText(String(asset.revision ?? ''), 'revision', 128),
@@ -68,9 +86,12 @@ export function validateAsset(asset, enterpriseId) {
     media_type: requireText(asset.media_type, 'media_type', 128),
     sha256: digest,
     bytes,
-    source_kind: asset.source_kind === 'user-answer' ? 'user-answer' : 'library',
+    source_kind: asset.source_kind ?? 'library',
     is_current_version: asset.is_current_version !== false,
     review_state: asset.review_state ?? null,
+    ...(asset.document_revision !== undefined
+      ? { document_revision: asset.document_revision }
+      : {}),
   };
 }
 

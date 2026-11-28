@@ -19,11 +19,13 @@ export function createInformationAgent({
   provider,
   parserOptions = {},
   requirements,
+  writeGuard,
 }) {
   const store = openKnowledgeStore({
     path: databasePath,
     enterpriseId: principal?.enterpriseId,
     actorId: principal?.actorId,
+    writeGuard,
   });
   const scopedFacts = (entity) => store.listFacts(entity).filter((fact) => !fact.stale);
   const learningContext = (entity) =>
@@ -33,29 +35,34 @@ export function createInformationAgent({
       corrections: store.corrections(entity),
     });
 
-  async function analyzeSource({ source_id, revision, entity: inputEntity, reparse = false }) {
+  async function parseSourceOnly({ source_id, revision, entity: inputEntity, reparse = false }) {
     const entity = normalizeEntity(inputEntity);
+    if (typeof reparse !== 'boolean')
+      throw new KnowledgeError('INVALID_INPUT', 'reparse must be boolean');
+    store.assertWrite();
     store.assertLink(source_id, revision, entity);
+    store.assertCurrent(source_id, revision);
     const source = store.source(source_id, revision, { includeBytes: true });
-    if (!source.active)
-      throw new KnowledgeError(
-        'STALE_SOURCE',
-        'Historical source versions are retained for evidence, but cannot teach current facts',
-      );
     let parsed = !reparse && store.latestParse(source_id, revision);
-    if (!parsed || parsed.status === 'failed') {
+    const transcribe = provider?.transcribe ?? parserOptions.transcribe;
+    const describeImage = provider?.describeImage ?? parserOptions.describeImage;
+    // Retry missing remote processors when configured, retaining ready parses.
+    // Local OCR/language changes still use the explicit reparse option.
+    const processorAvailable =
+      ['partial', 'needs_processor'].includes(parsed?.status) &&
+      ((parsed.missing_processors?.includes('transcription') && typeof transcribe === 'function') ||
+        (parsed.missing_processors?.includes('image_vision') &&
+          typeof describeImage === 'function'));
+    if (!parsed || parsed.status === 'failed' || processorAvailable) {
+      let result;
       try {
-        parsed = store.saveParse(
-          source_id,
-          revision,
-          await parseAsset(source, {
-            ...parserOptions,
-            transcribe: provider?.transcribe ?? parserOptions.transcribe,
-            describeImage: provider?.describeImage ?? parserOptions.describeImage,
-          }),
-        );
+        result = await parseAsset(source, {
+          ...parserOptions,
+          transcribe,
+          describeImage,
+        });
       } catch (error) {
-        parsed = store.saveParse(source_id, revision, {
+        result = {
           status: 'failed',
           segments: [],
           missing_processors: [],
@@ -68,9 +75,24 @@ export function createInformationAgent({
                   : 'Source could not be parsed; inspect the file or parser configuration.',
             },
           ],
-        });
+        };
       }
+      parsed = store.transaction(() => {
+        store.assertCurrent(source_id, revision, source.generation);
+        return store.saveParse(source_id, revision, result);
+      });
     }
+    store.assertWrite();
+    const current = store.assertCurrent(source_id, revision, source.generation);
+    return { source: current, parsed };
+  }
+
+  async function analyzeSource({ source_id, revision, entity: inputEntity, reparse = false }) {
+    const entity = normalizeEntity(inputEntity);
+    const { source, parsed } = await parseSourceOnly({ source_id, revision, entity, reparse });
+    // A parser/provider may await while another process revokes or supersedes its input.
+    store.assertWrite();
+    store.assertCurrent(source_id, revision, source.generation);
     const base = {
       parse_id: parsed.id,
       facts: [],
@@ -82,7 +104,10 @@ export function createInformationAgent({
       const status = !parsed.segments.length
         ? 'needs_material_or_processor'
         : 'needs_semantic_provider';
-      store.saveAnalysis(source_id, revision, entity, { ...base, status });
+      store.transaction(() => {
+        store.assertCurrent(source_id, revision, source.generation);
+        store.saveAnalysis(source_id, revision, entity, { ...base, status });
+      });
       return {
         status,
         source: store.source(source_id, revision),
@@ -101,6 +126,7 @@ export function createInformationAgent({
       });
       const validated = validateExtraction(raw, { entity, source, parsed });
       const result = store.transaction(() => {
+        store.assertCurrent(source_id, revision, source.generation);
         const facts = validated.facts.map((fact) => store.saveCandidate(entity, fact));
         const status = parsed.status === 'ready' ? 'analyzed' : 'partially_analyzed';
         store.saveAnalysis(source_id, revision, entity, {
@@ -119,18 +145,26 @@ export function createInformationAgent({
         ...getNextQuestions({ entity }),
       };
     } catch (error) {
-      // No partial model response can become knowledge. Originals and parse evidence remain available.
-      store.saveAnalysis(source_id, revision, entity, {
-        ...base,
-        status: 'analysis_failed',
-        error_code: error.code || 'PROVIDER_FAILED',
+      // Failed work cannot overwrite a newer lifecycle state or a replacement worker's work.
+      store.transaction(() => {
+        store.assertCurrent(source_id, revision, source.generation);
+        store.saveAnalysis(source_id, revision, entity, {
+          ...base,
+          status: 'analysis_failed',
+          error_code: error.code || 'PROVIDER_FAILED',
+        });
       });
       throw error;
     }
   }
 
-  async function ingestAsset(asset, { analyze = true } = {}) {
-    const source = store.putSource(asset);
+  async function ingest(
+    asset,
+    { analyze = true } = {},
+    authorizedRead = false,
+    expectedCheckpoint,
+  ) {
+    const source = store.putSource(asset, { authorizedRead, expectedCheckpoint });
     if (!analyze || !source.active)
       return { status: source.active ? 'received' : 'historical', source };
     return analyzeSource({
@@ -139,16 +173,56 @@ export function createInformationAgent({
       entity: source.entity,
     });
   }
+  async function ingestAsset(asset, options) {
+    return ingest(asset, options);
+  }
+  function suspendOnLibraryError(error) {
+    if (
+      [
+        'LIBRARY_AUTH_REQUIRED',
+        'LIBRARY_SCOPE_MISMATCH',
+        'LIBRARY_UNAVAILABLE',
+        'LIBRARY_SOURCE_CHANGED',
+        'LIBRARY_SOURCE_UNAVAILABLE',
+        'LIBRARY_VERSION_NOT_FOUND',
+        'LIBRARY_REDIRECT_BLOCKED',
+        'LIBRARY_INVALID_RESPONSE',
+        'TENANT_MISMATCH',
+      ].includes(error?.code)
+    )
+      store.suspendLibrarySources({ reason: error.code });
+  }
   async function ingestLibraryDocument(request, options) {
     if (!library?.readDocument)
       throw new KnowledgeError(
         'LIBRARY_NOT_CONFIGURED',
         'Configure the authenticated enterprise library adapter',
       );
-    return ingestAsset(await library.readDocument(request), options);
+    store.assertWrite();
+    const sourceId = 'library:' + request?.documentId;
+    const checkpoint = store.sourceCheckpoint(sourceId);
+    let asset;
+    try {
+      asset = await library.readDocument(request);
+    } catch (error) {
+      suspendOnLibraryError(error);
+      throw error;
+    }
+    if (
+      asset?.source_id !== sourceId ||
+      (request?.version !== undefined && asset.revision !== String(request.version))
+    ) {
+      const error = new KnowledgeError(
+        'LIBRARY_INVALID_RESPONSE',
+        'The library returned another source version',
+      );
+      suspendOnLibraryError(error);
+      throw error;
+    }
+    return ingest(asset, options, true, checkpoint);
   }
 
-  function getNextQuestions({ entity: inputEntity, limit = 3 }) {
+  function assessQuestions(inputEntity) {
     const entity = normalizeEntity(inputEntity);
     const key = entityKey(entity);
     const facts = scopedFacts(entity);
@@ -192,7 +266,12 @@ export function createInformationAgent({
     let pending = 0;
     for (const source of store
       .listSources(entity)
-      .filter((item) => item.active && item.source_kind !== 'user-answer')) {
+      .filter(
+        (item) =>
+          (item.active ||
+            ['suspended', 'withdrawn', 'pending_refresh', 'rejected'].includes(item.lifecycle)) &&
+          item.source_kind !== 'user-answer',
+      )) {
       const analysis = analyses.find(
         (item) => item.source_id === source.source_id && item.revision === source.revision,
       );
@@ -207,7 +286,7 @@ export function createInformationAgent({
             item.revision === supplement.replacement_revision &&
             item.status === 'analyzed',
         );
-      if ((!analysis || analysis.status !== 'analyzed') && !supplemented) {
+      if (!source.active || ((!analysis || analysis.status !== 'analyzed') && !supplemented)) {
         pending++;
         const field = `$source:${source.source_id}:${source.revision}`;
         if (!deferred.has(field))
@@ -215,11 +294,13 @@ export function createInformationAgent({
             id: stableId(key, field),
             entity_key: key,
             field,
-            reason: 'processor_or_material',
+            reason: source.active ? 'processor_or_material' : 'source_unavailable',
+            lifecycle: source.lifecycle,
             priority: 95,
             question: `「${source.filename}」尚未完成信息提取。请补充可读取的文字稿、清晰原文件，或配置并重试对应的解析服务。`,
-            why:
-              analysis?.status === 'needs_semantic_provider'
+            why: !source.active
+              ? '资料已撤回、失效或访问状态尚未确认；请重新授权读取当前资料。'
+              : analysis?.status === 'needs_semantic_provider'
                 ? '已读取原文，但尚未配置语义提取模型。'
                 : '资料处理未完成，不能据此认定信息齐全。',
             requested_materials: ['可读取的原始文件或文字稿'],
@@ -231,6 +312,7 @@ export function createInformationAgent({
             error_code: analysis?.error_code ?? null,
           });
       }
+      if (!source.active) continue;
       for (const question of analysis?.questions ?? []) {
         const answered = facts.some(
           (fact) =>
@@ -258,15 +340,9 @@ export function createInformationAgent({
         a.id.localeCompare(b.id),
     );
     const unique = [...new Map(ordered.map((question) => [question.id, question])).values()];
-    const count = Number.isInteger(limit) ? Math.max(1, Math.min(limit, 100)) : 3;
     return {
       ready: assessment.ready && pending === 0 && optionalPending === 0 && unique.length === 0,
-      questions: unique.slice(0, count).map((question) => ({
-        ...question,
-        supporting_evidence: (question.candidate_ids ?? [])
-          .flatMap((id) => facts.find((fact) => fact.id === id)?.evidence ?? [])
-          .slice(0, 16),
-      })),
+      questions: unique,
       total_open: unique.length,
       deferred: deferrals,
       summary: {
@@ -274,6 +350,26 @@ export function createInformationAgent({
         optional_pending: optionalPending,
         pending_sources: pending,
       },
+    };
+  }
+
+  function getNextQuestions({ entity: inputEntity, limit = 3, offset = 0 }) {
+    const entity = normalizeEntity(inputEntity);
+    if (!Number.isSafeInteger(offset) || offset < 0)
+      throw new KnowledgeError('INVALID_INPUT', 'Question offset must be a nonnegative integer');
+    const assessment = assessQuestions(entity);
+    const count = Number.isInteger(limit) ? Math.max(1, Math.min(limit, 100)) : 3;
+    const facts = new Map(scopedFacts(entity).map((fact) => [fact.id, fact]));
+    return {
+      ...assessment,
+      offset,
+      has_more: offset + count < assessment.total_open,
+      questions: assessment.questions.slice(offset, offset + count).map((question) => ({
+        ...question,
+        supporting_evidence: (question.candidate_ids ?? [])
+          .flatMap((id) => facts.get(id)?.evidence ?? [])
+          .slice(0, 16),
+      })),
     };
   }
 
@@ -388,9 +484,7 @@ export function createInformationAgent({
         );
       return { fact: previous, ...getNextQuestions({ entity }) };
     }
-    const question = getNextQuestions({ entity, limit: 100 }).questions.find(
-      (item) => item.id === question_id,
-    );
+    const question = assessQuestions(entity).questions.find((item) => item.id === question_id);
     if (!question)
       throw new KnowledgeError(
         'QUESTION_NOT_OPEN',
@@ -425,7 +519,28 @@ export function createInformationAgent({
     ingestAsset,
     ingestLibraryDocument,
     analyzeSource,
+    parseSourceOnly,
     getNextQuestions,
+    listEntities: store.listEntities,
+    retireSource: store.retireSource,
+    reconcileLibrarySources: store.reconcileLibrarySources,
+    suspendLibrarySources: store.suspendLibrarySources,
+    assignSource: ({ source_id, revision, entity }) =>
+      store.assignSource({ source_id, revision, entity: normalizeEntity(entity) }),
+    inspectSource: ({ entity: inputEntity, source_id, revision, includeSegments = false }) => {
+      const entity = normalizeEntity(inputEntity);
+      if (typeof includeSegments !== 'boolean')
+        throw new KnowledgeError('INVALID_INPUT', 'includeSegments must be boolean');
+      store.assertLink(source_id, revision, entity);
+      const parsed = store.latestParse(source_id, revision);
+      const details = parsed ? { ...parsed, segment_count: parsed.segments.length } : null;
+      if (details && !includeSegments) delete details.segments;
+      return {
+        source: store.source(source_id, revision),
+        parsed: details,
+        analysis: store.getAnalysis(source_id, revision, entity),
+      };
+    },
     reviewFact,
     answerQuestion,
     listLibraryDocuments: async () => {
@@ -434,16 +549,35 @@ export function createInformationAgent({
           'LIBRARY_NOT_CONFIGURED',
           'Configure the authenticated enterprise library adapter',
         );
-      const documents = await library.listDocuments();
-      if (
-        !Array.isArray(documents) ||
-        documents.some((document) => document.enterprise_id !== store.enterpriseId)
-      )
-        throw new KnowledgeError(
-          'TENANT_MISMATCH',
-          'Library listing does not belong to this enterprise',
-        );
-      return documents;
+      try {
+        const documents = await library.listDocuments();
+        if (
+          !Array.isArray(documents) ||
+          documents.some((document) => document?.enterprise_id !== store.enterpriseId)
+        )
+          throw new KnowledgeError(
+            'TENANT_MISMATCH',
+            'Library listing does not belong to this enterprise',
+          );
+        return documents;
+      } catch (error) {
+        suspendOnLibraryError(error);
+        throw error;
+      }
+    },
+    getSourceProgress: ({ entity: inputEntity }) => {
+      const entity = normalizeEntity(inputEntity);
+      return store.listSources(entity).map((source) => ({
+        source_id: source.source_id,
+        revision: source.revision,
+        active: source.active,
+        lifecycle: source.lifecycle,
+        lifecycle_reason: source.lifecycle_reason,
+        generation: source.generation,
+        last_verified_at: source.last_verified_at,
+        source_kind: source.source_kind,
+        status: store.getAnalysis(source.source_id, source.revision, entity)?.status ?? 'received',
+      }));
     },
     getKnowledge: ({ entity: inputEntity }) => {
       const entity = normalizeEntity(inputEntity);
@@ -464,7 +598,7 @@ export function createInformationAgent({
       reason,
     }) => {
       const entity = normalizeEntity(inputEntity);
-      const question = getNextQuestions({ entity, limit: 100 }).questions.find(
+      const question = assessQuestions(entity).questions.find(
         (item) => item.id === question_id && item.reason === 'processor_or_material',
       );
       if (!question)
@@ -497,9 +631,7 @@ export function createInformationAgent({
       return { supplement, ...getNextQuestions({ entity }) };
     },
     deferQuestion: ({ entity, question_id, reason }) => {
-      const question = getNextQuestions({ entity, limit: 100 }).questions.find(
-        (item) => item.id === question_id,
-      );
+      const question = assessQuestions(entity).questions.find((item) => item.id === question_id);
       if (!question) throw new KnowledgeError('QUESTION_NOT_OPEN', 'Question is not open');
       store.setDeferral(entity, question.field, reason);
       return getNextQuestions({ entity });
