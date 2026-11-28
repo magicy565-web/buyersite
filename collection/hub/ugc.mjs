@@ -13,26 +13,87 @@ const shots = {
   testimonial: 'Use a presenter-led framing beside the product with a natural handheld camera.',
 };
 
+function providerConfig(env) {
+  const legacyId = env.KI_HUB_MUSE2API_LEGACY_PROVIDER ?? 'default';
+  let entries;
+  try {
+    entries = env.KI_HUB_MUSE2API_PROVIDERS
+      ? JSON.parse(env.KI_HUB_MUSE2API_PROVIDERS)
+      : [{ id: 'default', url: env.KI_HUB_MUSE2API_URL, key_env: 'KI_HUB_MUSE2API_KEY' }];
+  } catch {
+    fail('INVALID_VIDEO_PROVIDER');
+  }
+  if (!Array.isArray(entries) || !entries.length || entries.length > 20)
+    fail('INVALID_VIDEO_PROVIDER');
+  const providers = new Map();
+  for (const entry of entries) {
+    const { id, url, key_env } = entry ?? {};
+    if (
+      typeof id !== 'string' ||
+      !idPattern.test(id) ||
+      providers.has(id) ||
+      typeof key_env !== 'string' ||
+      !/^KI_HUB_MUSE2API_KEY(?:_[A-Z0-9_]+)?$/.test(key_env)
+    )
+      fail('INVALID_VIDEO_PROVIDER');
+    let base;
+    try {
+      base = new URL(text(url, 2048));
+    } catch {
+      fail('INVALID_VIDEO_PROVIDER');
+    }
+    if (
+      !['http:', 'https:'].includes(base.protocol) ||
+      base.username ||
+      base.password ||
+      base.search ||
+      base.hash ||
+      base.pathname !== '/'
+    )
+      fail('INVALID_VIDEO_PROVIDER');
+    const apiKey = text(env[key_env], 4096);
+    if (/[^!-~]/.test(apiKey)) fail('INVALID_VIDEO_PROVIDER');
+    providers.set(id, { id, base, apiKey });
+  }
+  const defaultId = env.KI_HUB_MUSE2API_DEFAULT_PROVIDER ?? entries[0].id;
+  if (!providers.has(defaultId) || !idPattern.test(legacyId)) fail('INVALID_VIDEO_PROVIDER');
+  return { providers, defaultId, legacyId };
+}
+
 export function openUgcVideo({ env, hub, databasePath, enterpriseId, actorId, fetchImpl = fetch }) {
   if (env.KI_HUB_ALLOW_UGC_VIDEO !== 'yes') return undefined;
-  const base = new URL(text(env.KI_HUB_MUSE2API_URL, 2048));
-  if (
-    !['http:', 'https:'].includes(base.protocol) ||
-    base.username ||
-    base.password ||
-    base.search ||
-    base.hash ||
-    base.pathname !== '/'
-  )
-    fail('INVALID_VIDEO_PROVIDER');
-  const apiKey = text(env.KI_HUB_MUSE2API_KEY, 4096);
+  const { providers, defaultId, legacyId } = providerConfig(env);
+  const getProvider = (id) => {
+    const provider = providers.get(id);
+    if (!provider) fail('VIDEO_PROVIDER_NOT_CONFIGURED');
+    return provider;
+  };
   const db = new DatabaseSync(databasePath);
   db.exec(`PRAGMA busy_timeout=5000;
     CREATE TABLE IF NOT EXISTS kh_ugc_video (
       tenant TEXT NOT NULL, actor TEXT NOT NULL, id TEXT NOT NULL,
       draft TEXT NOT NULL, submitted_prompt TEXT, task_id TEXT,
+      provider_id TEXT, provider_origin TEXT,
       PRIMARY KEY (tenant, actor, id)
     );`);
+  try {
+    db.exec('BEGIN IMMEDIATE');
+    const columns = db.prepare('PRAGMA table_info(kh_ugc_video)').all();
+    for (const name of ['provider_id', 'provider_origin']) {
+      if (!columns.some((column) => column.name === name))
+        db.exec(`ALTER TABLE kh_ugc_video ADD COLUMN ${name} TEXT`);
+    }
+    db.exec('COMMIT');
+  } catch (error) {
+    db.close();
+    throw error;
+  }
+  function taskProvider(row) {
+    const provider = getProvider(row.provider_id ?? legacyId);
+    if (row.provider_origin && row.provider_origin !== provider.base.origin)
+      fail('VIDEO_PROVIDER_ORIGIN_CHANGED');
+    return provider;
+  }
   const owner = [enterpriseId, actorId];
   const read = db.prepare('SELECT * FROM kh_ugc_video WHERE tenant=? AND actor=? AND id=?');
 
@@ -74,6 +135,8 @@ export function openUgcVideo({ env, hub, databasePath, enterpriseId, actorId, fe
       entity,
       knowledge_version: profile.version,
       template_version: '1',
+      available_providers: [...providers.keys()],
+      default_provider: defaultId,
       style,
       duration,
       size,
@@ -91,7 +154,7 @@ export function openUgcVideo({ env, hub, databasePath, enterpriseId, actorId, fe
     return result;
   }
 
-  async function request(path, body) {
+  async function request({ base, apiKey }, path, body) {
     try {
       const response = await fetchImpl(new URL(path, base), {
         method: body ? 'POST' : 'GET',
@@ -119,26 +182,30 @@ export function openUgcVideo({ env, hub, databasePath, enterpriseId, actorId, fe
     return row;
   }
 
-  async function generate({ draft_id, approved, prompt }) {
+  async function generate({ draft_id, approved, prompt, provider_id }) {
     if (approved !== true) fail('VIDEO_APPROVAL_REQUIRED');
     const row = find(draft_id);
     const saved = JSON.parse(row.draft);
     const finalPrompt = prompt === undefined ? saved.prompt : text(prompt, 8000);
     if (row.task_id) {
       if (row.submitted_prompt !== finalPrompt) fail('VIDEO_DRAFT_ALREADY_SUBMITTED');
-      return { draft_id, task_id: row.task_id };
+      const savedProvider = row.provider_id ?? legacyId;
+      if (provider_id !== undefined && provider_id !== savedProvider)
+        fail('VIDEO_DRAFT_ALREADY_SUBMITTED');
+      return { draft_id, task_id: row.task_id, provider_id: savedProvider };
     }
     if (hub.profile({ entity: saved.entity }).version !== saved.knowledge_version)
       fail('VIDEO_KNOWLEDGE_CHANGED');
+    const provider = getProvider(provider_id === undefined ? defaultId : provider_id);
     const reserved = db
       .prepare(
-        'UPDATE kh_ugc_video SET submitted_prompt=? WHERE tenant=? AND actor=? AND id=? AND submitted_prompt IS NULL',
+        'UPDATE kh_ugc_video SET submitted_prompt=?, provider_id=?, provider_origin=? WHERE tenant=? AND actor=? AND id=? AND submitted_prompt IS NULL',
       )
-      .run(finalPrompt, ...owner, draft_id);
+      .run(finalPrompt, provider.id, provider.base.origin, ...owner, draft_id);
     if (!reserved.changes) fail('VIDEO_SUBMISSION_PENDING_OR_UNKNOWN');
     let result;
     try {
-      result = await request('/v1/videos', {
+      result = await request(provider, '/v1/videos', {
         prompt: finalPrompt,
         duration: saved.duration,
         size: saved.size,
@@ -149,7 +216,7 @@ export function openUgcVideo({ env, hub, databasePath, enterpriseId, actorId, fe
     }
     if (result?.rejected) {
       db.prepare(
-        'UPDATE kh_ugc_video SET submitted_prompt=NULL WHERE tenant=? AND actor=? AND id=?',
+        'UPDATE kh_ugc_video SET submitted_prompt=NULL, provider_id=NULL, provider_origin=NULL WHERE tenant=? AND actor=? AND id=?',
       ).run(...owner, draft_id);
       fail(`VIDEO_PROVIDER_HTTP_${result.status}`);
     }
@@ -160,15 +227,17 @@ export function openUgcVideo({ env, hub, databasePath, enterpriseId, actorId, fe
       ...owner,
       draft_id,
     );
-    return { draft_id, task_id: result.id };
+    return { draft_id, task_id: result.id, provider_id: provider.id };
   }
 
   async function status({ draft_id }) {
-    const { task_id, submitted_prompt } = find(draft_id);
+    const row = find(draft_id);
+    const { task_id, submitted_prompt } = row;
     if (!task_id) {
       return { draft_id, status: submitted_prompt ? 'submission_pending_or_unknown' : 'draft' };
     }
-    const result = await request(`/v1/videos/${task_id}`);
+    const provider = taskProvider(row);
+    const result = await request(provider, `/v1/videos/${task_id}`);
     if (
       ![
         'queued',
@@ -183,14 +252,14 @@ export function openUgcVideo({ env, hub, databasePath, enterpriseId, actorId, fe
     )
       fail('VIDEO_STATUS_UNAVAILABLE');
     const status = result.status === 'completed' ? 'succeeded' : result.status;
-    const output = { draft_id, task_id, status };
+    const output = { draft_id, task_id, status, provider_id: provider.id };
     if (Number.isFinite(result.progress)) output.progress = result.progress;
     if (result.status === 'failed') output.error = 'VIDEO_GENERATION_FAILED';
     if (status === 'succeeded') {
-      const media = new URL(result.url ?? result.result?.url ?? '', base);
+      const media = new URL(result.url ?? result.result?.url ?? '', provider.base);
       if (!/^\/v1\/media\/[A-Za-z0-9_.-]+\.mp4$/i.test(media.pathname))
         fail('VIDEO_RESULT_UNAVAILABLE');
-      output.video_url = new URL(media.pathname, base).href;
+      output.video_url = new URL(media.pathname, provider.base).href;
     }
     return output;
   }

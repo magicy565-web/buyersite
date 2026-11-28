@@ -106,6 +106,7 @@ export function createMcpDispatcher({ hub, operations, allowRequests = false, ug
           {
             draft_id: draftId,
             approved: { const: true },
+            provider_id: { type: 'string', maxLength: 128 },
             prompt: { type: 'string', maxLength: 8000 },
           },
           ['draft_id', 'approved'],

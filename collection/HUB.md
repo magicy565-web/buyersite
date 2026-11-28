@@ -87,3 +87,31 @@ consumer of returned media links need network access to that origin.
 
 Drafts and upstream task mappings persist in the hub database and are scoped
 to the host-provided tenant and actor.
+
+### Multiple video APIs
+
+Configure multiple Muse2API-compatible endpoints with
+`KI_HUB_MUSE2API_PROVIDERS`. Each entry points to a secret environment
+variable in the MCP process. Example:
+
+```sh
+export KI_HUB_ALLOW_UGC_VIDEO=yes
+export KI_HUB_MUSE2API_PROVIDERS='[
+  {"id":"primary","url":"http://127.0.0.1:18610","key_env":"KI_HUB_MUSE2API_KEY_PRIMARY"},
+  {"id":"second","url":"https://video.example.com","key_env":"KI_HUB_MUSE2API_KEY_SECOND"}
+]'
+export KI_HUB_MUSE2API_DEFAULT_PROVIDER=primary
+```
+
+Set the two key variables through your deployment's secret configuration.
+Drafts list the available provider IDs and the default. Pass `provider_id`
+when generating to select a specific API, or omit it to use the default
+(the first entry when no default is configured). Submitted tasks retain the
+provider ID and origin. Keep old provider IDs and origins configured while
+their tasks are still needed. Keys can rotate independently. Requests with
+uncertain submission outcomes are never sent to another provider automatically.
+
+The single-endpoint settings still work. For tasks created before provider
+routing was added, set `KI_HUB_MUSE2API_LEGACY_PROVIDER` to the ID representing
+their original endpoint when migrating to a pool. Its implicit value is
+`default`, the ID used by the single-endpoint settings.

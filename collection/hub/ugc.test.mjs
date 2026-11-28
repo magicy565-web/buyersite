@@ -86,11 +86,94 @@ test('MCP UGC draft, approved submission, restart, and provider completion', asy
       draft_id,
       task_id: 'video_task',
       status: 'succeeded',
+      provider_id: 'default',
       progress: 100,
       video_url: 'http://127.0.0.1:18610/v1/media/video.mp4',
     });
   } finally {
     reopened.close();
     otherActor.close();
+  }
+});
+
+test('multiple APIs retain task routing across default changes and key rotation', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'buyersite-ugc-providers-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const entries = [
+    { id: 'primary', url: 'http://127.0.0.1:18610', key_env: 'KI_HUB_MUSE2API_KEY_PRIMARY' },
+    { id: 'second', url: 'https://video.example.com', key_env: 'KI_HUB_MUSE2API_KEY_SECOND' },
+  ];
+  const env = {
+    KI_HUB_ALLOW_UGC_VIDEO: 'yes',
+    KI_HUB_MUSE2API_PROVIDERS: JSON.stringify(entries),
+    KI_HUB_MUSE2API_KEY_PRIMARY: 'primary-key',
+    KI_HUB_MUSE2API_KEY_SECOND: 'second-key',
+  };
+  const calls = [];
+  const config = {
+    env,
+    databasePath: join(dir, 'hub.db'),
+    enterpriseId: 'shop',
+    actorId: 'editor',
+    hub: { profile: () => ({ version: '1', facts: [] }) },
+    fetchImpl: async (url, options) => {
+      calls.push([url.origin, options.method, options.headers.Authorization]);
+      return options.method === 'POST'
+        ? Response.json({ id: 'same_task_id' })
+        : Response.json({ status: 'completed', url: '/v1/media/video.mp4' });
+    },
+  };
+  const service = openUgcVideo(config);
+  const draft = () =>
+    service.draft({
+      entity: 'product:vanity',
+      reference_url: 'https://example.com/product.webp',
+    });
+  const first = draft();
+  const second = draft();
+  await assert.rejects(
+    service.generate({
+      draft_id: second.draft_id,
+      approved: true,
+      provider_id: 'missing',
+    }),
+    { code: 'VIDEO_PROVIDER_NOT_CONFIGURED' },
+  );
+  assert.equal(
+    (await service.generate({ draft_id: first.draft_id, approved: true })).provider_id,
+    'primary',
+  );
+  const args = { draft_id: second.draft_id, approved: true, provider_id: 'second' };
+  assert.equal((await service.generate(args)).provider_id, 'second');
+  await assert.rejects(service.generate({ ...args, provider_id: 'primary' }), {
+    code: 'VIDEO_DRAFT_ALREADY_SUBMITTED',
+  });
+  service.close();
+
+  env.KI_HUB_MUSE2API_DEFAULT_PROVIDER = 'second';
+  env.KI_HUB_MUSE2API_KEY_SECOND = 'rotated-key';
+  const reopened = openUgcVideo(config);
+  try {
+    assert.equal((await reopened.status(first)).provider_id, 'primary');
+    assert.equal(
+      (await reopened.status(second)).video_url,
+      'https://video.example.com/v1/media/video.mp4',
+    );
+  } finally {
+    reopened.close();
+  }
+  assert.deepEqual(calls, [
+    ['http://127.0.0.1:18610', 'POST', 'Bearer primary-key'],
+    ['https://video.example.com', 'POST', 'Bearer second-key'],
+    ['http://127.0.0.1:18610', 'GET', 'Bearer primary-key'],
+    ['https://video.example.com', 'GET', 'Bearer rotated-key'],
+  ]);
+  entries[1].url = 'https://replacement.example.com';
+  env.KI_HUB_MUSE2API_PROVIDERS = JSON.stringify(entries);
+  const changed = openUgcVideo(config);
+  try {
+    await assert.rejects(changed.status(second), { code: 'VIDEO_PROVIDER_ORIGIN_CHANGED' });
+  } finally {
+    changed.close();
   }
 });
