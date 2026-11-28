@@ -18,7 +18,7 @@ const schema = (properties, required = []) => ({
   required,
   additionalProperties: false,
 });
-export function createMcpDispatcher({ hub, operations, allowRequests = false }) {
+export function createMcpDispatcher({ hub, operations, allowRequests = false, ugc }) {
   const tools = [
     [
       'knowledge_search',
@@ -81,6 +81,45 @@ export function createMcpDispatcher({ hub, operations, allowRequests = false }) 
         operations.list,
       ],
     );
+  if (ugc) {
+    const draftId = { type: 'string', maxLength: 128 };
+    tools.push(
+      [
+        'draft_ugc_video',
+        'Create a reviewable UGC storyboard and prompt from confirmed product facts and a reference image.',
+        schema(
+          {
+            entity,
+            reference_url: { type: 'string', format: 'uri', maxLength: 8192 },
+            style: { enum: ['demo', 'unboxing', 'showcase', 'testimonial'] },
+            duration: { enum: [5, 6, 8, 10] },
+            size: { enum: ['9:16', '16:9'] },
+          },
+          ['entity', 'reference_url'],
+        ),
+        ugc.draft,
+      ],
+      [
+        'generate_ugc_video',
+        'Submit a UGC draft to Muse2API only after the user approves the final prompt and reference image.',
+        schema(
+          {
+            draft_id: draftId,
+            approved: { const: true },
+            prompt: { type: 'string', maxLength: 8000 },
+          },
+          ['draft_id', 'approved'],
+        ),
+        ugc.generate,
+      ],
+      [
+        'get_ugc_video_status',
+        'Get the video generation status and MP4 URL for an owned draft.',
+        schema({ draft_id: draftId }, ['draft_id']),
+        ugc.status,
+      ],
+    );
+  }
   const definitions = tools.map(([name, description, inputSchema]) => ({
     name,
     description,

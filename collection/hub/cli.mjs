@@ -2,6 +2,7 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createKnowledgeHub, integer, text } from './knowledge.mjs';
 import { openHubOperations, backupDatabase, restoreDatabase } from './operations.mjs';
+import { openUgcVideo } from './ugc.mjs';
 import { createMcpDispatcher, runStdio } from './mcp.mjs';
 const fail = (code) => {
   throw Object.assign(new Error(code), { code });
@@ -93,7 +94,7 @@ export async function runHub({
   ]);
   const config = loadUnitConfig(env, { http: false });
   const jobs = openJobStore(config);
-  let unit, operations;
+  let unit, operations, ugc;
   try {
     unit = createKnowledgeUnit({
       ...config,
@@ -111,8 +112,9 @@ export async function runHub({
     if (command === 'mcp') {
       const embed = configuredEmbedder(env, operations);
       const hub = createKnowledgeHub({ unit, embed, maxFacts: embed ? 64 : 128 });
+      if (role !== 'reader') ugc = openUgcVideo({ ...config, env, hub, actorId });
       await runStdio(
-        createMcpDispatcher({ hub, operations, allowRequests: role !== 'reader' }),
+        createMcpDispatcher({ hub, operations, allowRequests: role !== 'reader', ugc }),
         input,
         output,
       );
@@ -150,6 +152,7 @@ export async function runHub({
       }
     }
   } finally {
+    ugc?.close();
     operations?.close();
     unit?.close();
     jobs.close();
