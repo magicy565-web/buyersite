@@ -9,7 +9,17 @@ const sameValue = (left, right) =>
   left.trim().replace(/\s+/g, ' ') === right.trim().replace(/\s+/g, ' ');
 
 // The host, not a request payload, supplies the authenticated enterprise and actor.
-export function openKnowledgeStore({ path, enterpriseId, actorId }) {
+export function openKnowledgeStore({ path, enterpriseId, actorId, writeGuard }) {
+  if (writeGuard !== undefined && typeof writeGuard !== 'function')
+    throw new KnowledgeError('INVALID_WRITE_GUARD', 'writeGuard must be a synchronous function');
+  function assertWrite() {
+    const allowed = writeGuard?.();
+    if (allowed && typeof allowed.then === 'function')
+      throw new KnowledgeError('INVALID_WRITE_GUARD', 'writeGuard must complete synchronously');
+    if (allowed === false)
+      throw new KnowledgeError('WRITE_GUARD_REJECTED', 'The caller no longer owns this operation');
+  }
+  assertWrite();
   requireText(enterpriseId, 'enterpriseId', 200);
   requireText(actorId, 'actorId', 200);
   requireText(path, 'database path', 4096);
@@ -60,16 +70,32 @@ export function openKnowledgeStore({ path, enterpriseId, actorId }) {
       tenant TEXT NOT NULL, id TEXT NOT NULL, created_at TEXT NOT NULL, data TEXT NOT NULL,
       PRIMARY KEY (tenant,id)
     );
+    CREATE TABLE IF NOT EXISTS ki_source_policies (
+      tenant TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL,
+      PRIMARY KEY (tenant,id)
+    );
+    CREATE TABLE IF NOT EXISTS ki_library_observations (
+      tenant TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL,
+      PRIMARY KEY (tenant,id)
+    );
+    CREATE TABLE IF NOT EXISTS ki_library_status (
+      tenant TEXT NOT NULL PRIMARY KEY, data TEXT NOT NULL
+    );
     CREATE INDEX IF NOT EXISTS ki_facts_entity ON ki_facts(tenant,entity_key);
     CREATE INDEX IF NOT EXISTS ki_parses_source ON ki_parses(tenant,source_id,revision);
   `);
   let inTransaction = false;
   function transaction(fn) {
+    assertWrite();
     if (inTransaction) return fn();
     db.exec('BEGIN IMMEDIATE');
     inTransaction = true;
     try {
+      assertWrite();
       const value = fn();
+      if (value && typeof value.then === 'function')
+        throw new KnowledgeError('ASYNC_TRANSACTION', 'Database transactions must be synchronous');
+      assertWrite();
       db.exec('COMMIT');
       return value;
     } catch (error) {
@@ -101,8 +127,7 @@ export function openKnowledgeStore({ path, enterpriseId, actorId }) {
     if (!row)
       throw new KnowledgeError('SOURCE_NOT_FOUND', 'Source version not found in this enterprise');
     return {
-      ...decode(row),
-      active: Boolean(row.active),
+      ...sourceMetadata(row),
       ...(includeBytes ? { bytes: Buffer.from(row.bytes) } : {}),
     };
   }
@@ -120,64 +145,217 @@ export function openKnowledgeStore({ path, enterpriseId, actorId }) {
       );
     }
   }
-  function putSource(input) {
+  function sourceMetadata(row) {
+    const data = decode(row);
+    return {
+      ...data,
+      active: Boolean(row.active),
+      lifecycle: data.lifecycle ?? (row.active ? 'current' : 'superseded'),
+      generation: data.generation ?? 0,
+      lifecycle_reason: data.lifecycle_reason ?? null,
+      last_verified_at: data.last_verified_at ?? null,
+    };
+  }
+  function assertCurrent(sourceId, revision, generation) {
+    const current = source(sourceId, revision);
+    if (!current.active)
+      throw new KnowledgeError('STALE_SOURCE', 'The source is not current and available');
+    if (generation !== undefined && current.generation !== generation)
+      throw new KnowledgeError(
+        'SOURCE_STATE_CHANGED',
+        'The source lifecycle changed during processing',
+      );
+    return current;
+  }
+  function updateLifecycle(sourceId, revision, lifecycle, reason) {
+    const previous = source(sourceId, revision);
+    // Explicit operator retirement is durable across automatic reconciliation.
+    if (previous.lifecycle === 'retired' && lifecycle !== 'retired') return previous;
+    const active = lifecycle === 'current';
+    if (previous.lifecycle === lifecycle && previous.active === active) return previous;
+    const data = {
+      ...previous,
+      lifecycle,
+      lifecycle_reason: reason,
+      lifecycle_changed_at: new Date().toISOString(),
+      generation: previous.generation + 1,
+    };
+    delete data.active;
+    db.prepare('UPDATE ki_sources SET active=?,data=? WHERE tenant=? AND id=? AND revision=?').run(
+      Number(active),
+      JSON.stringify(data),
+      enterpriseId,
+      sourceId,
+      String(revision),
+    );
+    event('source.' + lifecycle, { source_id: sourceId, revision: String(revision), reason });
+    return source(sourceId, revision);
+  }
+  function libraryStatus() {
+    return decode(
+      db.prepare('SELECT data FROM ki_library_status WHERE tenant=?').get(enterpriseId),
+    );
+  }
+  function updateLibraryStatus(status, fingerprint = null) {
+    const previous = libraryStatus();
+    if (status === 'listed' && previous?.status === status && previous.fingerprint === fingerprint)
+      return;
+    db.prepare('INSERT OR REPLACE INTO ki_library_status VALUES (?,?)').run(
+      enterpriseId,
+      JSON.stringify({ status, fingerprint, generation: (previous?.generation ?? 0) + 1 }),
+    );
+  }
+  function sourceCheckpoint(sourceId) {
+    const rows = db
+      .prepare('SELECT data,active FROM ki_sources WHERE tenant=? AND id=? ORDER BY revision')
+      .all(enterpriseId, sourceId)
+      .map(sourceMetadata);
+    return stableId(
+      rows.map((item) => [item.revision, item.generation, item.active]),
+      libraryStatus()?.generation ?? 0,
+    );
+  }
+  function putSource(input, { authorizedRead = false, expectedCheckpoint } = {}) {
     const asset = validateAsset(input, enterpriseId);
     return transaction(() => {
-      // Library version numbers are monotonic. A slow import of v1 must never
-      // retire an already received v2 just because its earlier response said current.
-      if (/^[0-9]+$/.test(asset.revision)) {
-        const known = db
-          .prepare('SELECT revision FROM ki_sources WHERE tenant=? AND id=?')
-          .all(enterpriseId, asset.source_id);
-        if (
-          known.some(
-            (row) => /^[0-9]+$/.test(row.revision) && BigInt(row.revision) > BigInt(asset.revision),
-          )
+      if (
+        expectedCheckpoint !== undefined &&
+        expectedCheckpoint !== sourceCheckpoint(asset.source_id)
+      )
+        throw new KnowledgeError(
+          'SOURCE_STATE_CHANGED',
+          'Source access or lifecycle changed during the library read',
+        );
+      const versions = db
+        .prepare('SELECT data,active FROM ki_sources WHERE tenant=? AND id=?')
+        .all(enterpriseId, asset.source_id)
+        .map(sourceMetadata);
+      // A delayed read of an old numeric revision cannot undo a newer import.
+      if (
+        /^[0-9]+$/.test(asset.revision) &&
+        versions.some(
+          (item) =>
+            /^[0-9]+$/.test(item.revision) && BigInt(item.revision) > BigInt(asset.revision),
         )
-          asset.is_current_version = false;
-      }
-      const previous = db
-        .prepare('SELECT digest,data FROM ki_sources WHERE tenant=? AND id=? AND revision=?')
-        .get(enterpriseId, asset.source_id, asset.revision);
-      if (previous && previous.digest !== asset.sha256) {
+      )
+        asset.is_current_version = false;
+      const observation = decode(
+        db
+          .prepare('SELECT data FROM ki_library_observations WHERE tenant=? AND id=?')
+          .get(enterpriseId, asset.source_id),
+      );
+      if (
+        observation &&
+        /^[0-9]+$/.test(asset.revision) &&
+        BigInt(observation.revision) > BigInt(asset.revision)
+      )
+        asset.is_current_version = false;
+      const previous = versions.find((item) => item.revision === asset.revision);
+      if (previous && previous.sha256 !== asset.sha256)
         throw new KnowledgeError(
           'SOURCE_VERSION_CONFLICT',
           'The same immutable source version has different bytes',
         );
+      const policy = decode(
+        db
+          .prepare('SELECT data FROM ki_source_policies WHERE tenant=? AND id=?')
+          .get(enterpriseId, asset.source_id),
+      );
+      let lifecycle =
+        policy?.retired || previous?.lifecycle === 'retired'
+          ? 'retired'
+          : !asset.is_current_version
+            ? 'superseded'
+            : asset.review_state === 'rejected'
+              ? 'rejected'
+              : 'current';
+      // A cached/local reimport cannot restore a source whose remote access became unknown.
+      if (previous && !previous.active && lifecycle === 'current' && !authorizedRead)
+        lifecycle = previous.lifecycle;
+      if (lifecycle === 'current') {
+        for (const item of versions.filter(
+          (item) => item.active && item.revision !== asset.revision,
+        ))
+          updateLifecycle(
+            item.source_id,
+            item.revision,
+            'superseded',
+            'A newer current source revision was imported',
+          );
       }
-      if (previous && !asset.is_current_version) {
-        db.prepare('UPDATE ki_sources SET active=0 WHERE tenant=? AND id=? AND revision=?').run(
-          enterpriseId,
-          asset.source_id,
-          asset.revision,
-        );
-      }
+      const now = new Date().toISOString();
       if (!previous) {
-        const metadata = { ...asset };
-        const bytes = metadata.bytes;
+        const metadata = {
+          ...asset,
+          lifecycle,
+          generation: 1,
+          lifecycle_reason: lifecycle === 'retired' ? policy.reason : null,
+          acquired_at: now,
+          last_verified_at: authorizedRead ? now : null,
+          ...(authorizedRead &&
+          observation?.revision === asset.revision &&
+          asset.document_revision === undefined
+            ? { document_revision: observation.document_revision }
+            : {}),
+        };
         delete metadata.bytes;
         delete metadata.entity;
-        metadata.acquired_at = new Date().toISOString();
-        if (asset.is_current_version) {
-          db.prepare('UPDATE ki_sources SET active=0 WHERE tenant=? AND id=?').run(
-            enterpriseId,
-            asset.source_id,
-          );
-        }
         db.prepare('INSERT INTO ki_sources VALUES (?,?,?,?,?,?,?)').run(
           enterpriseId,
           asset.source_id,
           asset.revision,
           asset.sha256,
-          Number(asset.is_current_version),
+          Number(lifecycle === 'current'),
           JSON.stringify(metadata),
-          bytes,
+          asset.bytes,
         );
         event('source.received', {
           source_id: asset.source_id,
           revision: asset.revision,
           sha256: asset.sha256,
+          lifecycle,
         });
+      } else {
+        const changed = lifecycle !== previous.lifecycle;
+        const metadata = {
+          ...previous,
+          lifecycle,
+          is_current_version: asset.is_current_version,
+          generation: previous.generation + Number(changed),
+          lifecycle_reason: changed
+            ? lifecycle === 'current'
+              ? 'Authorized source reread succeeded'
+              : 'Source no longer current or usable'
+            : previous.lifecycle_reason,
+          ...(changed ? { lifecycle_changed_at: now } : {}),
+          ...(authorizedRead
+            ? {
+                last_verified_at: now,
+                review_state: asset.review_state,
+                document_revision:
+                  asset.document_revision ??
+                  (observation?.revision === asset.revision
+                    ? observation.document_revision
+                    : previous.document_revision),
+              }
+            : {}),
+        };
+        delete metadata.active;
+        db.prepare(
+          'UPDATE ki_sources SET active=?,data=? WHERE tenant=? AND id=? AND revision=?',
+        ).run(
+          Number(lifecycle === 'current'),
+          JSON.stringify(metadata),
+          enterpriseId,
+          asset.source_id,
+          asset.revision,
+        );
+        if (changed)
+          event('source.' + lifecycle, {
+            source_id: asset.source_id,
+            revision: asset.revision,
+            reason: metadata.lifecycle_reason,
+          });
       }
       db.prepare('INSERT OR IGNORE INTO ki_links VALUES (?,?,?,?,?)').run(
         enterpriseId,
@@ -193,6 +371,182 @@ export function openKnowledgeStore({ path, enterpriseId, actorId }) {
       };
     });
   }
+  function assignSource({ source_id, revision, entity }) {
+    assertCurrent(source_id, revision);
+    const key = entityKey(entity);
+    const existing = db
+      .prepare(
+        'SELECT 1 FROM ki_links WHERE tenant=? AND source_id=? AND revision=? AND entity_key=?',
+      )
+      .get(enterpriseId, source_id, String(revision), key);
+    db.prepare('INSERT OR IGNORE INTO ki_links VALUES (?,?,?,?,?)').run(
+      enterpriseId,
+      source_id,
+      String(revision),
+      key,
+      JSON.stringify(entity),
+    );
+    if (!existing)
+      event('source.assigned', { source_id, revision: String(revision), entity_key: key });
+    return { ...source(source_id, revision), entity };
+  }
+  function retireSource({ source_id, revision, reason }) {
+    requireText(source_id, 'source_id', 256);
+    requireText(reason, 'retirement reason', 2000);
+    const rows = db
+      .prepare('SELECT data,active FROM ki_sources WHERE tenant=? AND id=?')
+      .all(enterpriseId, source_id)
+      .map(sourceMetadata)
+      .filter((item) => revision === undefined || item.revision === String(revision));
+    if (!rows.length)
+      throw new KnowledgeError('SOURCE_NOT_FOUND', 'Source version not found in this enterprise');
+    if (revision === undefined) {
+      db.prepare('INSERT OR REPLACE INTO ki_source_policies VALUES (?,?,?)').run(
+        enterpriseId,
+        source_id,
+        JSON.stringify({
+          retired: true,
+          reason,
+          actor_id: actorId,
+          created_at: new Date().toISOString(),
+        }),
+      );
+    }
+    const sources = rows.map((item) =>
+      updateLifecycle(source_id, item.revision, 'retired', reason),
+    );
+    return { sources, count: sources.length };
+  }
+  function suspendLibrarySources({ reason }) {
+    requireText(reason, 'suspension reason', 2000);
+    updateLibraryStatus('suspended');
+    const rows = db
+      .prepare(
+        "SELECT data,active FROM ki_sources WHERE tenant=? AND id LIKE 'library:%' AND active=1",
+      )
+      .all(enterpriseId)
+      .map(sourceMetadata);
+    const sources = rows.map((item) =>
+      updateLifecycle(item.source_id, item.revision, 'suspended', reason),
+    );
+    return { sources, count: sources.length };
+  }
+  function reconcileLibrarySources({ documents }) {
+    if (!Array.isArray(documents) || documents.length > 10_000)
+      throw new KnowledgeError(
+        'INVALID_LIBRARY_SNAPSHOT',
+        'A complete bounded authenticated library listing is required',
+      );
+    const snapshot = new Map();
+    for (const document of documents) {
+      if (!document || document.enterprise_id !== enterpriseId)
+        throw new KnowledgeError(
+          'TENANT_MISMATCH',
+          'Library snapshot belongs to another enterprise',
+        );
+      if (
+        typeof document.document_id !== 'string' ||
+        !document.document_id ||
+        document.source_id !== 'library:' + document.document_id ||
+        snapshot.has(document.source_id) ||
+        typeof document.revision !== 'string' ||
+        !/^[1-9][0-9]*$/.test(document.revision) ||
+        !Number.isSafeInteger(Number(document.revision)) ||
+        !Number.isSafeInteger(document.document_revision) ||
+        document.document_revision < 1 ||
+        (document.review_state != null &&
+          !['verified', 'unreviewed', 'rejected'].includes(document.review_state))
+      )
+        throw new KnowledgeError(
+          'INVALID_LIBRARY_SNAPSHOT',
+          'Invalid or duplicate library version metadata',
+        );
+      snapshot.set(document.source_id, document);
+    }
+    const rows = db
+      .prepare("SELECT data,active FROM ki_sources WHERE tenant=? AND id LIKE 'library:%'")
+      .all(enterpriseId)
+      .map(sourceMetadata);
+    // Reject out-of-order observations before changing any source.
+    for (const document of snapshot.values()) {
+      const previous = decode(
+        db
+          .prepare('SELECT data FROM ki_library_observations WHERE tenant=? AND id=?')
+          .get(enterpriseId, document.source_id),
+      );
+      if (
+        (previous && previous.document_revision > document.document_revision) ||
+        rows.some(
+          (item) =>
+            item.source_id === document.source_id &&
+            /^[1-9][0-9]*$/.test(item.revision) &&
+            BigInt(item.revision) > BigInt(document.revision),
+        )
+      )
+        throw new KnowledgeError(
+          'LIBRARY_SOURCE_CHANGED',
+          'The library snapshot is older than locally known source state',
+        );
+    }
+    updateLibraryStatus(
+      'listed',
+      stableId(
+        [...snapshot.values()]
+          .map((document) => [
+            document.source_id,
+            document.revision,
+            document.document_revision,
+            document.review_state ?? null,
+          ])
+          .sort((left, right) => left[0].localeCompare(right[0])),
+      ),
+    );
+    const invalidated = [];
+    for (const item of rows) {
+      if (['retired', 'superseded'].includes(item.lifecycle)) continue;
+      const document = snapshot.get(item.source_id);
+      let lifecycle;
+      let reason;
+      if (!document) {
+        lifecycle = 'withdrawn';
+        reason = 'Source absent from a complete authenticated library snapshot';
+      } else if (document.revision !== item.revision) {
+        lifecycle = 'superseded';
+        reason = 'The library reports a newer current version';
+      } else if (document.review_state === 'rejected') {
+        lifecycle = 'rejected';
+        reason = 'The library rejected this source';
+      } else if (
+        item.document_revision !== document.document_revision ||
+        (document.review_state != null && item.review_state !== document.review_state)
+      ) {
+        lifecycle = 'pending_refresh';
+        reason = 'Library metadata changed; an authorized reread is required';
+      }
+      if (lifecycle && lifecycle !== item.lifecycle)
+        invalidated.push(updateLifecycle(item.source_id, item.revision, lifecycle, reason));
+    }
+    for (const document of snapshot.values()) {
+      const data = {
+        revision: document.revision,
+        document_revision: document.document_revision,
+        review_state: document.review_state ?? null,
+        observed_at: new Date().toISOString(),
+      };
+      db.prepare('INSERT OR REPLACE INTO ki_library_observations VALUES (?,?,?)').run(
+        enterpriseId,
+        document.source_id,
+        JSON.stringify(data),
+      );
+    }
+    return { invalidated, observed: snapshot.size };
+  }
+  function listEntities() {
+    const rows = db
+      .prepare('SELECT entity_key,entity FROM ki_links WHERE tenant=? ORDER BY rowid')
+      .all(enterpriseId);
+    return [...new Map(rows.map((row) => [row.entity_key, JSON.parse(row.entity)])).values()];
+  }
   function listSources(entity) {
     return db
       .prepare(
@@ -201,10 +555,10 @@ export function openKnowledgeStore({ path, enterpriseId, actorId }) {
       WHERE l.tenant=? AND l.entity_key=? ORDER BY s.rowid`,
       )
       .all(enterpriseId, entityKey(entity))
-      .map((row) => ({ ...decode(row), active: Boolean(row.active) }));
+      .map(sourceMetadata);
   }
   function saveParse(sourceId, revision, parsed) {
-    source(sourceId, revision);
+    assertCurrent(sourceId, revision);
     if (
       !parsed ||
       !['ready', 'partial', 'needs_processor', 'failed'].includes(parsed.status) ||
@@ -298,9 +652,8 @@ export function openKnowledgeStore({ path, enterpriseId, actorId }) {
     const existing = db
       .prepare('SELECT 1 FROM ki_facts WHERE tenant=? AND id=?')
       .get(enterpriseId, id);
-    if (existing) return getFact(id);
     for (const ref of candidate.evidence) {
-      const origin = source(ref.source_id, ref.source_revision);
+      const origin = assertCurrent(ref.source_id, ref.source_revision);
       assertLink(ref.source_id, ref.source_revision, entity);
       const parsed = decode(
         db
@@ -322,6 +675,7 @@ export function openKnowledgeStore({ path, enterpriseId, actorId }) {
         );
       }
     }
+    if (existing) return getFact(id);
     const fact = {
       ...candidate,
       id,
@@ -424,6 +778,7 @@ export function openKnowledgeStore({ path, enterpriseId, actorId }) {
     });
   }
   function saveAnalysis(sourceId, revision, entity, analysis) {
+    assertCurrent(sourceId, revision);
     assertLink(sourceId, revision, entity);
     const data = {
       ...analysis,
@@ -447,6 +802,16 @@ export function openKnowledgeStore({ path, enterpriseId, actorId }) {
     });
     return data;
   }
+  function getAnalysis(sourceId, revision, entity) {
+    assertLink(sourceId, revision, entity);
+    return decode(
+      db
+        .prepare(
+          'SELECT data FROM ki_analyses WHERE tenant=? AND source_id=? AND revision=? AND entity_key=?',
+        )
+        .get(enterpriseId, sourceId, String(revision), entityKey(entity)),
+    );
+  }
   function listAnalyses(entity) {
     return db
       .prepare(
@@ -465,7 +830,8 @@ export function openKnowledgeStore({ path, enterpriseId, actorId }) {
       .map(decode)
       .filter((row) => {
         const target = getFact(row.fact_id);
-        return target.status === 'confirmed' && !target.stale;
+        const previous = row.previous_fact_id ? getFact(row.previous_fact_id) : null;
+        return target.status === 'confirmed' && !target.stale && !previous?.stale;
       });
   }
   function setDeferral(entity, field, reason) {
@@ -505,26 +871,39 @@ export function openKnowledgeStore({ path, enterpriseId, actorId }) {
       return data;
     });
   }
+  const guarded =
+    (operation) =>
+    (...args) =>
+      transaction(() => operation(...args));
   return {
     enterpriseId,
     actorId,
     transaction,
-    event,
-    putSource,
+    assertWrite,
+    event: guarded(event),
+    putSource: guarded(putSource),
+    assignSource: guarded(assignSource),
+    retireSource: guarded(retireSource),
+    reconcileLibrarySources: guarded(reconcileLibrarySources),
+    suspendLibrarySources: guarded(suspendLibrarySources),
     source,
+    sourceCheckpoint,
     assertLink,
+    assertCurrent,
     listSources,
-    saveParse,
+    listEntities,
+    saveParse: guarded(saveParse),
     latestParse,
-    saveCandidate,
+    saveCandidate: guarded(saveCandidate),
     getFact,
     listFacts,
-    reviewFact,
-    saveAnalysis,
+    reviewFact: guarded(reviewFact),
+    saveAnalysis: guarded(saveAnalysis),
     listAnalyses,
+    getAnalysis,
     corrections,
-    setDeferral,
-    linkSupplement,
+    setDeferral: guarded(setDeferral),
+    linkSupplement: guarded(linkSupplement),
     supplements: (entity) =>
       db
         .prepare('SELECT data FROM ki_supplements WHERE tenant=? AND entity_key=?')
@@ -535,10 +914,13 @@ export function openKnowledgeStore({ path, enterpriseId, actorId }) {
         .prepare('SELECT data FROM ki_deferrals WHERE tenant=? AND entity_key=?')
         .all(enterpriseId, entityKey(entity))
         .map(decode),
-    resumeField: (entity, field) =>
-      db
+    resumeField: guarded((entity, field) => {
+      const result = db
         .prepare('DELETE FROM ki_deferrals WHERE tenant=? AND entity_key=? AND field=?')
-        .run(enterpriseId, entityKey(entity), field),
+        .run(enterpriseId, entityKey(entity), field);
+      if (result.changes) event('question.resumed', { entity_key: entityKey(entity), field });
+      return result;
+    }),
     audit: () =>
       db
         .prepare('SELECT data FROM ki_events WHERE tenant=? ORDER BY rowid')

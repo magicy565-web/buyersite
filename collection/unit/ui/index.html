@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light" />
+    <title>企业知识工作台 · Buyersite</title>
+    <link rel="stylesheet" href="./style.css" />
+    <script type="module" src="./app.js"></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">跳至主要内容</a>
+    <section id="login" class="login-screen" aria-labelledby="login-title">
+      <div class="login-story">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">知</span
+          ><span>企业知识工作台<small>BUYERSITE / KNOWLEDGE</small></span>
+        </div>
+        <div class="login-intro">
+          <p class="eyebrow">企业资料采集与学习</p>
+          <h1>每条知识，<br />都有据可查。</h1>
+          <p>从原始资料到企业知识，集中处理提取、核对与补充。已确认的信息，会帮助下一次学习。</p>
+          <ol class="login-steps">
+            <li><span>01</span>采集原始资料</li>
+            <li><span>02</span>核对信息与来源</li>
+            <li><span>03</span>补全知识缺口</li>
+          </ol>
+        </div>
+        <p class="login-foot">独立运行 · 企业与产品分别管理</p>
+      </div>
+      <div class="login-access">
+        <form id="login-form" class="login-form">
+          <p class="eyebrow">工作台访问</p>
+          <h2 id="login-title">连接你的知识单元</h2>
+          <p class="muted">使用管理员提供的访问令牌进入。权限由当前身份决定。</p>
+          <label for="access-token">访问令牌</label>
+          <input
+            id="access-token"
+            type="password"
+            autocomplete="off"
+            spellcheck="false"
+            required
+            placeholder="输入访问令牌"
+          />
+          <p class="field-help">令牌仅在本页内存中使用，关闭或刷新页面后需重新输入。</p>
+          <button id="login-submit" class="button primary" type="submit">
+            进入工作台 <span aria-hidden="true">→</span>
+          </button>
+          <p id="login-error" class="form-error" role="alert" hidden></p>
+        </form>
+      </div>
+    </section>
+
+    <div id="workspace" class="workspace" hidden>
+      <aside class="sidebar" aria-label="主导航">
+        <a class="brand" href="#overview"
+          ><span class="brand-mark" aria-hidden="true">知</span
+          ><span>企业知识工作台<small>BUYERSITE / KNOWLEDGE</small></span></a
+        >
+        <p class="nav-label">工作空间</p>
+        <nav id="navigation" aria-label="工作台页面"></nav>
+        <div class="sidebar-bottom">
+          <span class="service-dot" aria-hidden="true"></span
+          ><span>独立知识单元<small id="enterprise-label">企业工作空间</small></span>
+        </div>
+      </aside>
+      <div class="workspace-body">
+        <header class="topbar">
+          <div class="breadcrumb">
+            <span>工作空间</span><span aria-hidden="true">/</span
+            ><strong id="page-label">总览</strong>
+          </div>
+          <div class="topbar-actions">
+            <span id="identity" class="identity"></span
+            ><button id="refresh" type="button" class="button quiet">
+              <span class="refresh-symbol" aria-hidden="true">↻</span>刷新</button
+            ><button id="logout" type="button" class="button quiet">退出</button>
+          </div>
+        </header>
+        <main id="main" tabindex="-1">
+          <div id="page-heading" class="page-heading"></div>
+          <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
+          <div id="content" aria-live="polite"></div>
+          <footer class="workspace-footer">
+            <span>知识来自资料，确认来自你。</span><span id="updated-at">等待载入</span>
+          </footer>
+        </main>
+      </div>
+    </div>
+    <dialog id="action-dialog" aria-labelledby="dialog-title">
+      <div class="dialog-heading">
+        <h2 id="dialog-title"></h2>
+        <button id="dialog-close" class="icon-button" type="button" aria-label="关闭对话框">
+          ×
+        </button>
+      </div>
+      <div id="dialog-body"></div>
+    </dialog>
+  </body>
+</html>

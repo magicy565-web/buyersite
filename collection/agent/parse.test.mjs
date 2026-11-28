@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { after, before, test } from 'node:test';
 import { PARSE_LIMITS, ParseError, parseAsset } from './parse.mjs';
 
@@ -347,14 +348,19 @@ test('an exhausted PDF OCR budget is partial, preserves embedded pages and names
         '-c',
         String.raw`
 import json, sys
-from collection.agent import parse_document
+import parse_document
 parse_document.MAX_PDF_OCR_PIXELS = 1
 extractor = parse_document.Extractor("eng")
 parse_document.parse_pdf(sys.stdin.buffer.read(), extractor)
 print(json.dumps(extractor.finish()))
 `,
       ],
-      { input: document, timeout: 10_000, maxBuffer: 128 * 1024 },
+      {
+        cwd: fileURLToPath(new URL('.', import.meta.url)),
+        input: document,
+        timeout: 10_000,
+        maxBuffer: 128 * 1024,
+      },
     ),
   );
   assert.equal(result.status, 'partial');

@@ -4,6 +4,8 @@ Phase one of the Buyersite refactor acquires knowledge from the enterprise's exi
 
 This is an independent server module. It does not require Astro, generate public pages, publish a site, or make procurement decisions. The earlier website/raw collector remains available for site-builder compatibility; see the appendix.
 
+For the complete independent service, durable scheduler, classification inbox, authenticated review UI, and versioned consumer API, start with [STANDALONE-UNIT.md](STANDALONE-UNIT.md). The sections below document its reusable extraction core and trusted operator CLI.
+
 ## Entry points and trust boundary
 
 | Entry point                              | Purpose                                                                                               |
@@ -19,7 +21,7 @@ The authenticated host supplies `principal: { enterpriseId, actorId }`, the libr
 
 The library adapter accepts a host-configured HTTPS origin, or HTTP on loopback. It reads the authenticated enterprise profile, checks its ID before and after reads, selects an exact document version, checks bytes and SHA-256, and blocks redirects. It does not discover credentials or accept arbitrary download URLs. Library review metadata is retained; even a library document marked verified produces candidate facts requiring review.
 
-Store the database, its WAL files, request files and exports outside `public/`, `dist/` and any served directory. Use a persistent private directory with host-controlled access. This module neither exposes a public endpoint nor deploys or publishes anything.
+Store the database, its WAL files, request files and exports outside `public/`, `dist/` and any served directory. Use a persistent private directory with host-controlled access. The core does not start a listener; the separate unit server exposes an authenticated private API and review UI when explicitly started.
 
 ## Supported material
 
@@ -40,19 +42,19 @@ Unsupported formats request a converter or a readable substitute. Old binary Off
 
 ### Processing limits
 
-| Boundary              | Limit                                                                                                              |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| Source file           | 1 byte–25 MiB; included remote ASR upload limit is 25,000,000 bytes                                                |
-| Extracted text        | 250,000 characters and at most 10,000 stored segments per parse                                                    |
-| PDF                   | 80 pages; use a text export or split larger brochures before import                                                                     |
-| Raster images         | 25 million pixels per frame, 20 frames, 50 million pixels across frames                                            |
-| Office ZIP expansion  | 100 MiB total, 3,000 entries, 40 MiB per entry; compression-ratio checks                                           |
-| Spreadsheet           | 30 sheets, 10,000 rows per sheet, 256 columns, 100,000 processed cells total                                       |
-| Local document worker | 60 seconds (155 for PDF), 4 MiB output; 20 seconds per OCR call; PDF raster work capped at 350 million pixels and starts no new OCR after 115 seconds                                        |
-| Provider              | 90-second default request timeout; configurable from 1 to 120 seconds; 2 MiB response cap                          |
-| Semantic extraction   | 20,000-character batches, up to 30 batches; final validation accepts at most 100 facts and 20 questions per source |
-| Fact and evidence     | Value up to 2,000 characters; one to eight quotations, each up to 4,000 characters                                 |
-| Library reads         | 20-second request timeout, 2 MiB metadata response, 10,000 documents per listing                                   |
+| Boundary              | Limit                                                                                                                                                 |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Source file           | 1 byte–25 MiB; included remote ASR upload limit is 25,000,000 bytes                                                                                   |
+| Extracted text        | 250,000 characters and at most 10,000 stored segments per parse                                                                                       |
+| PDF                   | 80 pages; use a text export or split larger brochures before import                                                                                   |
+| Raster images         | 25 million pixels per frame, 20 frames, 50 million pixels across frames                                                                               |
+| Office ZIP expansion  | 100 MiB total, 3,000 entries, 40 MiB per entry; compression-ratio checks                                                                              |
+| Spreadsheet           | 30 sheets, 10,000 rows per sheet, 256 columns, 100,000 processed cells total                                                                          |
+| Local document worker | 60 seconds (155 for PDF), 4 MiB output; 20 seconds per OCR call; PDF raster work capped at 350 million pixels and starts no new OCR after 115 seconds |
+| Provider              | 90-second default request timeout; configurable from 1 to 120 seconds; 2 MiB response cap                                                             |
+| Semantic extraction   | 20,000-character batches, up to 30 batches; final validation accepts at most 100 facts and 20 questions per source                                    |
+| Fact and evidence     | Value up to 2,000 characters; one to eight quotations, each up to 4,000 characters                                                                    |
+| Library reads         | 20-second request timeout, 2 MiB metadata response, 10,000 documents per listing                                                                      |
 
 PDF pages skipped by the OCR time or pixel budget are reported by original page number as partial. The entire original remains the source; extracted text is not treated as an analysis of images or as a verified factual record. Oversized results are rejected with a reason; document tails are not silently discarded. The provider is instructed to return at most 50 facts and 10 questions per batch. Source-wide validation can still require splitting a dense document. The parser does not execute document macros, recalculate formulas or follow document links.
 

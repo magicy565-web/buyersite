@@ -1,0 +1,375 @@
+// End-to-end UI acceptance with real HTTP, SQLite, and queue boundaries.
+// Only extraction is deterministic; no production services or data are used.
+import { chromium, expect } from '@playwright/test';
+import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import assert from 'node:assert/strict';
+import { createUnitServer } from './server.mjs';
+import { createUnitWorker } from './worker.mjs';
+const directory = await mkdtemp(join(tmpdir(), 'buyersite-ui-fixture-'));
+const screenshotDir =
+  process.env.KNOWLEDGE_UI_ARTIFACT_DIR ||
+  (await mkdtemp(join(tmpdir(), 'buyersite-ui-artifacts-')));
+await mkdir(screenshotDir, { recursive: true });
+const token = randomUUID() + randomUUID();
+const viewer = randomUUID() + randomUUID();
+const operator = randomUUID() + randomUUID();
+const requirements = [
+  {
+    field: 'product.material',
+    label: '材质',
+    priority: 100,
+    question: '这个型号使用什么材质？',
+    why: '材质应与当前规格一致。',
+    requested_materials: ['产品规格说明'],
+  },
+  {
+    field: 'product.moq',
+    label: '起订量',
+    priority: 90,
+    question: '这个型号的起订量是多少？',
+    why: '需要注明数量与单位。',
+    requested_materials: ['起订量说明'],
+  },
+  {
+    field: 'product.lead_time',
+    label: '交期',
+    priority: 80,
+    question: '标准订单的交期是多少？',
+    why: '需要说明适用条件。',
+    requested_materials: ['交付周期说明'],
+  },
+];
+const provider = {
+  extract: async ({ segments }) => {
+    const facts = [];
+    for (const [field, pattern] of [
+      ['product.material', /材质[:：]\s*([^\n]+)/],
+      ['product.moq', /起订量[:：]\s*([^\n]+)/],
+    ]) {
+      const segment = segments.find((item) => pattern.test(item.text));
+      if (segment)
+        facts.push({
+          field,
+          value: segment.text.match(pattern)[1].trim(),
+          confidence: 0.92,
+          evidence: [{ segment_id: segment.id, quote: segment.text }],
+        });
+    }
+    return { facts, questions: [] };
+  },
+};
+const server = createUnitServer({
+  databasePath: join(directory, 'test.sqlite'),
+  enterpriseId: 'ui-acceptance-fixture',
+  tokens: [
+    { token, actorId: '测试审核员', role: 'reviewer' },
+    { token: viewer, actorId: '测试观察员', role: 'viewer' },
+    { token: operator, actorId: '测试操作员', role: 'operator' },
+  ],
+  provider,
+  requirements,
+});
+const worker = createUnitWorker({
+  jobs: server.jobs,
+  createUnit: server.createWorkerUnit,
+  workerId: 'ui-test-worker',
+});
+const url = await server.listen({ port: 0 });
+const browser = await chromium.launch({
+  ...(process.env.KNOWLEDGE_UI_CHROMIUM_PATH
+    ? { executablePath: process.env.KNOWLEDGE_UI_CHROMIUM_PATH }
+    : {}),
+  headless: true,
+  args: ['--no-sandbox', '--disable-dev-shm-usage'],
+});
+const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
+const page = await context.newPage();
+const errors = [];
+page.on('pageerror', (error) => errors.push(error.message));
+const report = [];
+const layouts = [];
+function checked(name) {
+  report.push(name);
+  console.log('PASS ' + name);
+}
+async function nav(name) {
+  const keys = {
+    工作概览: 'overview',
+    资料库: 'materials',
+    企业与产品: 'entities',
+    待补充: 'questions',
+    任务记录: 'jobs',
+    运行设置: 'settings',
+  };
+  await page.locator(`#navigation a[href="#${keys[name]}"]`).click();
+}
+async function refresh() {
+  await page.locator('#refresh').click();
+  await expect(page.locator('#refresh')).toBeEnabled();
+}
+async function login(value) {
+  await page.locator('#access-token').fill(value);
+  await page.locator('#login-submit').click();
+  await expect(page.locator('#workspace')).toBeVisible();
+  await expect(page.locator('#refresh')).toBeEnabled();
+}
+async function upload(name, content, { auto = false } = {}) {
+  await page
+    .getByRole('button', { name: /^(补充资料|上传资料)$/ })
+    .first()
+    .click();
+  await page
+    .getByLabel('选择文件')
+    .setInputFiles({ name, mimeType: 'text/plain', buffer: Buffer.from(content) });
+  if (auto) await page.getByLabel('所属企业 / 产品').selectOption('');
+  await page.getByRole('button', { name: '上传并处理', exact: true }).click();
+  await expect(page.locator('#action-dialog')).not.toBeVisible();
+  await worker.runOnce();
+  await refresh();
+}
+try {
+  await page.goto(url);
+  await page.screenshot({ path: join(screenshotDir, 'login-desktop.png'), fullPage: true });
+  await page.locator('#access-token').fill('invalid-token');
+  await page.locator('#login-submit').click();
+  await expect(page.locator('#login-error')).toContainText('访问令牌无效');
+  checked('invalid token produces an explicit Chinese authentication error');
+  await login(token);
+  await expect(page.getByText('尚无任务', { exact: true })).toBeVisible();
+  checked('reviewer login and real empty-state API load');
+  await nav('企业与产品');
+  await page.getByRole('button', { name: '添加企业 / 产品', exact: true }).first().click();
+  await page.getByLabel('对象类型').selectOption('product');
+  await page.getByLabel('显示名称').fill('A100 真空保温杯');
+  await page.getByLabel('稳定标识').fill('A100');
+  await page.getByLabel('别名（可选）').fill('轻量旅行杯\nA100 Cup');
+  await page.getByRole('button', { name: '添加对象', exact: true }).click();
+  await expect(page.locator('#action-dialog')).not.toBeVisible();
+  await expect(page.locator('.entity-heading h2')).toHaveText('A100 真空保温杯');
+  checked('create entity with stable ID and aliases through real API');
+  await upload(
+    'A100-specification.txt',
+    '型号：A100\n材质：304 不锈钢\n起订量：500 件\n备注：<img src=x onerror="window.uiInjection=true">',
+  );
+  await expect(page.locator('.fact')).toHaveCount(2);
+  await expect(page.locator('.entity-option[aria-pressed="true"]')).toHaveCount(1);
+  checked('upload text, durable worker extraction, selected entity preserved');
+  await nav('资料库');
+  await page
+    .locator('tr')
+    .filter({ hasText: 'A100-specification.txt' })
+    .getByRole('button', { name: '查看', exact: true })
+    .click();
+  await expect(page.locator('#dialog-body')).toContainText(
+    '<img src=x onerror="window.uiInjection=true">',
+  );
+  await expect(page.locator('#dialog-body img')).toHaveCount(0);
+  assert.equal(await page.evaluate(() => window.uiInjection), undefined);
+  await page.getByRole('button', { name: '重新解析', exact: true }).click();
+  await page.getByRole('button', { name: '重新解析', exact: true }).click();
+  await expect(page.locator('#action-dialog')).not.toBeVisible();
+  const reparseJob = server.jobs.listJobs().find((job) => job.args.reparse === true);
+  assert.ok(reparseJob, 'Recovery must bypass the cached parse');
+  await worker.runOnce();
+  await refresh();
+  checked('literal HTML source text is inert and retry requests reparse:true');
+  await nav('企业与产品');
+  const material = page
+    .locator('.fact')
+    .filter({ has: page.locator('.fact-field', { hasText: '材质' }) });
+  await material.getByRole('button', { name: '查看证据 · 1' }).click();
+  await expect(page.locator('#dialog-body')).toContainText('304 不锈钢');
+  await expect(page.locator('#dialog-body img')).toHaveCount(0);
+  assert.equal(await page.evaluate(() => window.uiInjection), undefined);
+  await page.getByRole('button', { name: '关闭', exact: true }).click();
+  checked('source evidence is rendered safely as text, no DOM execution');
+  await material.getByRole('button', { name: '确认', exact: true }).click();
+  await page.getByRole('button', { name: '确认知识', exact: true }).click();
+  await expect(page.locator('#action-dialog')).not.toBeVisible();
+  await expect(material.getByText('已确认', { exact: true })).toBeVisible();
+  checked('candidate fact confirmation persisted');
+  const moq = page
+    .locator('.fact')
+    .filter({ has: page.locator('.fact-field', { hasText: '起订量' }) });
+  await moq.getByRole('button', { name: '纠正', exact: true }).click();
+  await page.getByLabel('正确内容', { exact: true }).fill('600 件');
+  await page.getByLabel('原因', { exact: true }).fill('此包装版本按每箱 100 件、至少 6 箱起订。');
+  await page.getByRole('button', { name: '纠正知识', exact: true }).click();
+  await expect(page.locator('#action-dialog')).not.toBeVisible();
+  await expect(page.locator('.fact-value', { hasText: '600 件' })).toBeVisible();
+  checked('correction saves new value and reason');
+  await nav('待补充');
+  const lead = page.locator('.question').filter({ hasText: '标准订单的交期是多少' });
+  await lead.getByRole('button', { name: '补充回答' }).click();
+  await page.getByLabel('你的回答').fill('标准订单在确认包装后 15 天交付。');
+  await page.getByRole('button', { name: '提交回答' }).click();
+  await expect(page.locator('#action-dialog')).not.toBeVisible();
+  await expect(page.locator('.conversation-message.user')).toContainText(['补充资料', '15 天']);
+  checked('question answer updates gaps and persistent conversation');
+  await page.screenshot({ path: join(screenshotDir, 'questions-desktop.png'), fullPage: true });
+  await nav('企业与产品');
+  await upload('A100-older-specification.txt', '型号：A100\n材质：201 不锈钢\n起订量：600 件');
+  await nav('待补充');
+  await expect(page.locator('.question').getByText('资料冲突', { exact: true })).toBeVisible();
+  await nav('资料库');
+  const oldRow = page.locator('tr').filter({ hasText: 'A100-older-specification.txt' });
+  await oldRow.getByRole('button', { name: '撤回', exact: true }).click();
+  await page.getByLabel('撤回原因').fill('此旧规格已停用，保留当前 304 不锈钢版本。');
+  await page.getByRole('button', { name: '确认撤回' }).click();
+  await expect(page.locator('#action-dialog')).not.toBeVisible();
+  await expect(oldRow.getByText('已撤回', { exact: true })).toBeVisible();
+  checked('cross-source conflict is visible and source retirement updates lifecycle');
+  await nav('待补充');
+  await expect(page.locator('.question').getByText('资料冲突', { exact: true })).toHaveCount(0);
+  await nav('资料库');
+  checked('retired conflicting source no longer blocks the current knowledge');
+  await upload('Unassigned-notes.txt', '材质：陶瓷\n起订量：200 件', { auto: true });
+  await expect(page.getByText('需要确认资料归属', { exact: true })).toBeVisible();
+  const unassigned = page.locator('tr').filter({ hasText: 'Unassigned-notes.txt' });
+  await unassigned.getByRole('button', { name: '查看', exact: true }).click();
+  await expect(page.locator('#dialog-body')).toContainText('陶瓷');
+  await page.getByRole('button', { name: '关闭', exact: true }).click();
+  await page.getByRole('button', { name: '确认归属', exact: true }).click();
+  await page.getByRole('button', { name: '确认并处理' }).click();
+  await expect(page.locator('#action-dialog')).not.toBeVisible();
+  await worker.runOnce();
+  await refresh();
+  checked('automatic classification proposal, unassigned source inspection, explicit assignment');
+  await page.screenshot({ path: join(screenshotDir, 'materials-desktop.png'), fullPage: true });
+  await nav('企业与产品');
+  const retained = page
+    .locator('.fact')
+    .filter({ has: page.locator('.fact-value', { hasText: '304 不锈钢' }) });
+  await retained.getByRole('button', { name: '保留此值', exact: true }).click();
+  await page.getByLabel('确认说明（可选）').fill('已核对当前版本，陶瓷说明属于另一产品。');
+  await page.locator('#dialog-body input[type="checkbox"]').check();
+  await page.getByRole('button', { name: '确认知识', exact: true }).click();
+  await expect(page.locator('#action-dialog')).not.toBeVisible();
+  await expect(retained.getByRole('button', { name: '保留此值', exact: true })).toHaveCount(0);
+  checked('explicit retain with replace and reason resolves a conflicting candidate');
+  await nav('待补充');
+  const openQuestion = page.locator('.question').first();
+  await openQuestion.getByRole('button', { name: '暂时无法回答' }).click();
+  await page.getByLabel('暂缓原因').fill('等待工厂核实后补充。');
+  await page.getByRole('button', { name: '暂缓处理' }).click();
+  await expect(page.locator('#action-dialog')).not.toBeVisible();
+  await expect(page.getByRole('button', { name: '恢复处理' })).toBeVisible();
+  await page.getByRole('button', { name: '恢复处理' }).click();
+  await expect(page.getByRole('button', { name: '恢复处理' })).toHaveCount(0);
+  checked('question defer and resume');
+  await nav('运行设置');
+  await page.getByRole('button', { name: '启用自动同步' }).click();
+  await page.getByLabel('同步间隔（分钟）').fill('60');
+  const unavailableRoute = async (route) => {
+    if (route.request().method() === 'POST') {
+      await route.fulfill({
+        status: 503,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          ok: false,
+          error: { code: 'TEST_UNAVAILABLE', message: '测试服务暂不可用，请重试。' },
+        }),
+      });
+    } else await route.continue();
+  };
+  await page.route('**/v1/schedules', unavailableRoute);
+  await page.getByRole('button', { name: '保存并启用' }).click();
+  await expect(page.locator('#action-dialog')).toBeVisible();
+  await expect(page.locator('#dialog-body .form-error')).toContainText('测试服务暂不可用');
+  await expect(page.getByLabel('同步间隔（分钟）')).toHaveValue('60');
+  assert.equal(server.jobs.listSchedules().length, 0);
+  await page.unroute('**/v1/schedules', unavailableRoute);
+  checked('failed mutation stays open, preserves input, and cannot report success');
+  await page.getByRole('button', { name: '保存并启用' }).click();
+  await expect(page.locator('#action-dialog')).not.toBeVisible();
+  await expect(page.getByText('每 60 分钟执行一次', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '停用', exact: true }).click();
+  await page.getByRole('button', { name: '确认停用', exact: true }).click();
+  await expect(page.locator('#action-dialog')).not.toBeVisible();
+  await expect(page.getByText('当前未开启定期同步', { exact: true })).toBeVisible();
+  checked('schedule enable and disable persisted');
+  await page.getByRole('button', { name: '立即同步一次' }).click();
+  await expect(page.locator('#notice')).toContainText('任务已加入队列');
+  await nav('任务记录');
+  const syncRow = page.locator('tr').filter({ hasText: '同步资料库' }).first();
+  await syncRow.getByRole('button', { name: '取消', exact: true }).click();
+  await page.getByRole('button', { name: '确认取消', exact: true }).click();
+  await expect(page.locator('#action-dialog')).not.toBeVisible();
+  await expect(syncRow.getByText('已取消', { exact: true })).toBeVisible();
+  await syncRow.getByRole('button', { name: '重试', exact: true }).click();
+  await page.getByRole('button', { name: '开始重试', exact: true }).click();
+  await expect(page.locator('#action-dialog')).not.toBeVisible();
+  await expect(syncRow.getByText('排队中', { exact: true })).toBeVisible();
+  checked('durable queued job cancellation and explicit retry');
+  await nav('工作概览');
+  await page.screenshot({ path: join(screenshotDir, 'overview-desktop.png'), fullPage: true });
+  await nav('企业与产品');
+  await page.screenshot({ path: join(screenshotDir, 'knowledge-desktop.png'), fullPage: true });
+  await page.setViewportSize({ width: 360, height: 800 });
+  for (const name of ['工作概览', '资料库', '企业与产品', '待补充', '任务记录', '运行设置']) {
+    await nav(name);
+    await expect
+      .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+      .toBeLessThanOrEqual(360);
+    layouts.push({
+      page: name,
+      viewport_width: 360,
+      document_width: await page.evaluate(() => document.documentElement.scrollWidth),
+    });
+  }
+  await nav('企业与产品');
+  await page.screenshot({ path: join(screenshotDir, 'knowledge-mobile.png'), fullPage: true });
+  checked('all six pages fit a 360px viewport without page overflow');
+  assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length), 0);
+  checked('access token never stored in browser storage');
+  await page.locator('#logout').click();
+  await login(viewer);
+  await nav('企业与产品');
+  await expect(page.getByRole('button', { name: '添加企业 / 产品', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '纠正', exact: true })).toHaveCount(0);
+  await nav('待补充');
+  await expect(page.getByRole('button', { name: '补充回答', exact: true })).toHaveCount(0);
+  checked('viewer sees read-only knowledge and questions');
+  await page.locator('#logout').click();
+  await login(operator);
+  await nav('企业与产品');
+  await expect(page.getByRole('button', { name: '补充资料', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: '纠正', exact: true })).toHaveCount(0);
+  checked('operator can manage materials but cannot review facts');
+  await page.reload();
+  await expect(page.locator('#login')).toBeVisible();
+  await expect(page.locator('#access-token')).toHaveValue('');
+  await page.screenshot({ path: join(screenshotDir, 'login-mobile.png'), fullPage: true });
+  checked('page reload clears the in-memory token and requires login');
+  assert.deepEqual(errors, []);
+  checked('no browser JavaScript exceptions');
+  await writeFile(
+    join(screenshotDir, 'report.json'),
+    JSON.stringify(
+      {
+        fixture: 'Deterministic local extraction provider; real HTTP, SQLite, and worker',
+        production_services_tested: false,
+        assertions_passed: report.length,
+        checked: report,
+        page_errors: errors,
+        layouts,
+      },
+      null,
+      2,
+    ),
+  );
+  console.log(JSON.stringify({ passed: report.length, screenshotDir }));
+} catch (error) {
+  await page.screenshot({ path: join(screenshotDir, 'failure.png'), fullPage: true });
+  console.error(error);
+  console.error('PAGE', (await page.locator('body').innerText()).slice(-6500));
+  process.exitCode = 1;
+} finally {
+  await browser.close();
+  await worker.stop();
+  await server.close();
+  await rm(directory, { recursive: true, force: true });
+}

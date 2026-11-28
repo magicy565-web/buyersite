@@ -32,3 +32,9 @@ src/assets/review/
 
 playwright-report/
 test-results/
+
+# Private knowledge-unit runtime state
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+collection/unit/private/
