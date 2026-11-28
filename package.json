@@ -33,7 +33,7 @@
     "check:release": "node scripts/check-release.mjs",
     "collection:run": "node collection/cli.mjs",
     "collection:agent": "node collection/agent/cli.mjs",
-    "test:collection": "node --test collection/*.test.mjs collection/agent/*.test.mjs collection/unit/*.test.mjs collection/hub/*.test.mjs",
+    "test:collection": "node --test collection/*.test.mjs collection/agent/*.test.mjs collection/unit/*.test.mjs collection/hub/*.test.mjs collection/oem/*.test.mjs",
     "collection:unit": "node collection/unit/cli.mjs start",
     "collection:serve": "node collection/unit/cli.mjs serve",
     "collection:worker": "node collection/unit/cli.mjs worker"
