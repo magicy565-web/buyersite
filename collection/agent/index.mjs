@@ -445,6 +445,18 @@ export function createInformationAgent({
         );
       return documents;
     },
+    getSourceProgress: ({ entity: inputEntity }) => {
+      const entity = normalizeEntity(inputEntity);
+      const analyses = store.listAnalyses(entity);
+      return store.listSources(entity).map((source) => ({
+        source_id: source.source_id,
+        revision: source.revision,
+        active: source.active,
+        status: analyses.find((item) =>
+          item.source_id === source.source_id && item.revision === source.revision
+        )?.status ?? 'received',
+      }));
+    },
     getKnowledge: ({ entity: inputEntity }) => {
       const entity = normalizeEntity(inputEntity);
       return {
