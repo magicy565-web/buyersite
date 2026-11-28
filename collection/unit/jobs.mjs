@@ -4,7 +4,7 @@ import { chmodSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { KnowledgeError, requireText } from '../agent/contracts.mjs';
 
-const KINDS = new Set(['sync', 'analyze', 'learn']);
+const KINDS = new Set(['sync', 'analyze', 'learn', 'diagnose', 'evaluate']);
 const STATUSES = new Set(['queued', 'running', 'retry_wait', 'succeeded', 'failed', 'cancelled']);
 const SENSITIVE_KEYS =
   /^(?:authorization|password|secret|api_?key|access_?token|refresh_?token|token|headers|env)$/i;
@@ -22,7 +22,7 @@ function integer(value, label, minimum, maximum) {
 }
 
 function jobKind(value) {
-  if (!KINDS.has(value)) invalid('Job kind must be sync, analyze or learn');
+  if (!KINDS.has(value)) invalid('Job kind must be sync, analyze, learn, diagnose or evaluate');
   return value;
 }
 

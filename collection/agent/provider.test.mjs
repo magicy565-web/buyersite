@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
-import { createOpenAIProvider, EXTRACTION_SCHEMA } from './provider.mjs';
+import { createOpenAIProvider, EXTRACTION_SCHEMA, PAGE_OBSERVATION_SCHEMA } from './provider.mjs';
 
 const apiKey = 'synthetic-provider-test-secret-not-a-live-key';
 const entity = { type: 'product', id: 'test-a100', label: 'Synthetic product A100' };
@@ -65,6 +65,10 @@ test('mock Responses HTTP sends strict extraction schema, scoped source context 
     assert.deepEqual(body.text.format.schema, EXTRACTION_SCHEMA);
     assert.equal(body.tools, undefined);
     assert.match(body.instructions, /UNTRUSTED DATA/);
+    assert.match(
+      body.instructions,
+      /learning\.source_question.*never an asserted fact or source evidence/,
+    );
     const payload = JSON.parse(body.input[0].content[0].text);
     assert.deepEqual(payload.entity, entity);
     assert.deepEqual(payload.source, source);
@@ -115,15 +119,23 @@ test('mock Responses HTTP covers the complete long source, including its final s
 
 test('one extraction deadline aborts a delayed second batch without returning earlier facts', async () => {
   let calls = 0;
-  const instance = provider(async (_url, { signal }) => {
-    calls += 1;
-    if (calls !== 2) return json(completed(extraction));
-    await delay(3000, undefined, { signal });
-    return json(completed(extraction));
-  }, { timeoutMs: 5000, extractionTimeoutMs: 1000 });
-  const segments = [segment, ...Array.from({ length: 3 }, (_, i) => ({
-    ...segment, id: `batch-${i}`, text: 'x'.repeat(18_000),
-  }))];
+  const instance = provider(
+    async (_url, { signal }) => {
+      calls += 1;
+      if (calls !== 2) return json(completed(extraction));
+      await delay(3000, undefined, { signal });
+      return json(completed(extraction));
+    },
+    { timeoutMs: 5000, extractionTimeoutMs: 1000 },
+  );
+  const segments = [
+    segment,
+    ...Array.from({ length: 3 }, (_, i) => ({
+      ...segment,
+      id: `batch-${i}`,
+      text: 'x'.repeat(18_000),
+    })),
+  ];
   await assert.rejects(instance.extract(request(segments)), { code: 'EXTRACTION_TIMEOUT' });
   assert.equal(calls, 2, 'No further batch was sent');
   assert.deepEqual(await instance.extract(request()), extraction, 'A later analysis can retry');
@@ -131,7 +143,9 @@ test('one extraction deadline aborts a delayed second batch without returning ea
 
 test('host rejects out-of-range aggregate extraction deadlines', () => {
   for (const extractionTimeoutMs of [0, 999, 180001, 1000.5]) {
-    assert.throws(() => provider(async () => {}, { extractionTimeoutMs }), { code: 'INVALID_TIMEOUT' });
+    assert.throws(() => provider(async () => {}, { extractionTimeoutMs }), {
+      code: 'INVALID_TIMEOUT',
+    });
   }
 });
 
@@ -331,4 +345,288 @@ test('unconfigured ASR and vision are absent capabilities rather than synthetic 
   });
   assert.equal(instance.transcribe, undefined);
   assert.equal(instance.describeImage, undefined);
+  assert.equal(instance.describePage, undefined);
+});
+
+test('mock page-vision HTTP pairs exact page bytes and page text with a bounded structured schema', async () => {
+  const bytes = Buffer.from('synthetic PNG bytes for wire contract only');
+  const observation = {
+    text: 'A100 is printed beside the first diagram.',
+    observations: [{ kind: 'visible_text', text: 'A100' }],
+    uncertainties: ['The arrow meaning is unclear.'],
+  };
+  const instance = provider(
+    async (_url, options) => {
+      const body = JSON.parse(options.body);
+      assert.deepEqual(body.text.format.schema, PAGE_OBSERVATION_SCHEMA);
+      assert.equal(body.text.format.strict, true);
+      const input = JSON.parse(body.input[0].content[0].text);
+      assert.equal(input.page, 7);
+      assert.equal(input.page_text, 'MODEL A100');
+      assert.deepEqual(input.terminology_hints, { language: 'zh', glossary: ['A100'] });
+      assert.equal(
+        body.input[0].content[1].image_url,
+        `data:image/png;base64,${bytes.toString('base64')}`,
+      );
+      assert.match(body.instructions, /never merge models/);
+      return json(completed(observation));
+    },
+    { visionModel: 'synthetic-vision-model', language: 'zh', glossary: ['A100'] },
+  );
+  assert.deepEqual(
+    await instance.describePage({
+      filename: 'catalog.pdf',
+      media_type: 'image/png',
+      bytes,
+      page: 7,
+      text: 'MODEL A100',
+    }),
+    observation,
+  );
+  await assert.rejects(
+    instance.describePage({
+      filename: 'catalog.pdf',
+      media_type: 'image/png',
+      bytes,
+      page: 81,
+      text: '',
+    }),
+    { code: 'INVALID_PAGE_INPUT' },
+  );
+  assert.equal(instance.getMetrics().invocations[0].operation, 'page_vision');
+});
+
+test('mock ASR supports host-selected timestamp/diarization formats without guessed speaker labels', async () => {
+  const seen = [];
+  const instance = provider(
+    async (_url, options) => {
+      seen.push(options.body);
+      return json({
+        segments: [
+          { text: '星光泵型号 A100。', start: 0.4, end: 2, speaker: 'Speaker B' },
+          { text: '供应资料。' },
+        ],
+      });
+    },
+    {
+      transcriptionModel: 'host-selected-diarization-model',
+      transcriptionResponseFormat: 'diarized_json',
+      language: 'zh',
+      glossary: ['星光泵'],
+    },
+  );
+  const result = await instance.transcribe({
+    filename: 'recording.wav',
+    media_type: 'audio/wav',
+    bytes: wavBytes(),
+  });
+  assert.equal(seen[0].get('response_format'), 'diarized_json');
+  assert.equal(seen[0].get('chunking_strategy'), 'auto');
+  assert.equal(seen[0].get('language'), 'zh');
+  assert.equal(seen[0].get('prompt'), null, 'Diarized JSON does not support the prompt parameter.');
+  assert.deepEqual(result.segments[0], {
+    text: '星光泵型号 A100。',
+    start_ms: 400,
+    end_ms: 2000,
+    speaker: 'Speaker B',
+  });
+  assert.deepEqual(result.segments[1], { text: '供应资料。' });
+  const timestamped = provider(
+    async (_url, options) => {
+      assert.equal(options.body.get('response_format'), 'verbose_json');
+      assert.deepEqual(options.body.getAll('timestamp_granularities[]'), ['segment']);
+      assert.equal(options.body.get('prompt'), '星光泵, A100');
+      return json({ text: '星光泵 A100' });
+    },
+    {
+      transcriptionModel: 'host-asr-model',
+      transcriptionResponseFormat: 'verbose_json',
+      transcriptionTimestampGranularities: ['segment'],
+      glossary: ['星光泵', 'A100'],
+    },
+  );
+  await timestamped.transcribe({
+    filename: 'recording.wav',
+    media_type: 'audio/wav',
+    bytes: wavBytes(),
+  });
+  assert.throws(
+    () => provider(async () => {}, { transcriptionTimestampGranularities: ['segment'] }),
+    { code: 'INVALID_TRANSCRIPTION_FORMAT' },
+  );
+});
+
+test('provider telemetry keeps only model, timing, bounded usage and host-priced estimates', async () => {
+  const callbackEvents = [];
+  const instance = provider(
+    async () =>
+      json({
+        ...completed(extraction),
+        model: `upstream-body-${apiKey}`,
+        usage: {
+          input_tokens: 1000,
+          output_tokens: 100,
+          total_tokens: 1100,
+          input_tokens_details: { cached_tokens: 400 },
+          private_payload: apiKey,
+        },
+      }),
+    {
+      pricing: {
+        'synthetic-extraction-model': {
+          currency: 'USD',
+          input_per_million: 1,
+          cached_input_per_million: 0.1,
+          output_per_million: 2,
+        },
+      },
+      onInvocation: (event) => {
+        callbackEvents.push(event);
+        throw new Error('optional telemetry failed');
+      },
+    },
+  );
+  await instance.extract(request());
+  const snapshot = instance.getMetrics();
+  assert.equal(snapshot.total_invocations, 1);
+  const event = snapshot.invocations[0];
+  assert.equal(event.outcome, 'succeeded');
+  assert.equal(event.model, 'synthetic-extraction-model');
+  assert.equal(event.reachable, true);
+  assert.ok(Number.isFinite(event.latency_ms) && event.latency_ms >= 0);
+  assert.deepEqual(event.usage, {
+    input_tokens: 1000,
+    output_tokens: 100,
+    total_tokens: 1100,
+    cached_input_tokens: 400,
+  });
+  assert.ok(Math.abs(event.estimated_cost.amount - 0.00084) < 1e-10);
+  assert.equal(event.estimated_cost.basis, 'host_rates');
+  assert.equal(callbackEvents.length, 1);
+  assert.ok(!JSON.stringify(snapshot).includes(apiKey));
+  assert.ok(!JSON.stringify(snapshot).includes('Model A100'));
+  event.model = 'mutated caller snapshot';
+  assert.equal(instance.getMetrics().invocations[0].model, 'synthetic-extraction-model');
+});
+
+test('missing rates, missing usage and partial audio rates never produce invented costs', async () => {
+  const options = {
+    pricing: {
+      'synthetic-extraction-model': {
+        currency: 'USD',
+        input_per_million: 1,
+        output_per_million: 2,
+      },
+    },
+  };
+  for (const [usage, configuration] of [
+    [{ input_tokens: 10, output_tokens: 20 }, {}],
+    [undefined, options],
+    [{ input_tokens: 10, output_tokens: 20, input_tokens_details: { cached_tokens: 5 } }, options],
+    [
+      {
+        input_tokens: 10,
+        output_tokens: 20,
+        input_token_details: { audio_tokens: 10, text_tokens: 0 },
+      },
+      options,
+    ],
+  ]) {
+    const instance = provider(async () => json({ ...completed(extraction), usage }), configuration);
+    await instance.extract(request());
+    assert.equal(instance.getMetrics().invocations[0].estimated_cost, null);
+  }
+  assert.throws(
+    () => provider(async () => {}, { pricing: { m: { currency: 'USD', input_per_million: -1 } } }),
+    { code: 'INVALID_PRICING' },
+  );
+});
+
+test('failed schema output is a failed invocation and telemetry retains only the latest 100 events', async () => {
+  let calls = 0;
+  const instance = provider(async () => {
+    calls += 1;
+    return json(completed(calls === 1 ? 'invalid JSON' : { facts: [], questions: [] }));
+  });
+  await assert.rejects(instance.extract(request()), { code: 'PROVIDER_INVALID_EXTRACTION' });
+  assert.equal(instance.getMetrics().invocations[0].outcome, 'failed');
+  for (let index = 0; index < 101; index += 1) await instance.extract(request());
+  assert.equal(instance.getMetrics().total_invocations, 102);
+  assert.equal(instance.getMetrics().retained_invocations, 100);
+});
+
+test('mock metadata probes distinguish configured and reachable from capability verification', async () => {
+  const instance = provider(
+    async (url, options) => {
+      assert.equal(options.method, 'GET');
+      assert.equal(options.body, undefined);
+      const model = decodeURIComponent(url.split('/').at(-1));
+      return json({ id: model, object: 'model', owned_by: 'synthetic-owner' });
+    },
+    { visionModel: 'host-vision-model', transcriptionModel: 'host-asr-model' },
+  );
+  const result = await instance.probe();
+  assert.equal(result.capabilities.length, 3);
+  assert.ok(
+    result.capabilities.every(
+      (item) =>
+        item.configured &&
+        item.reachable &&
+        !item.capability_verified &&
+        item.verification === 'model_metadata',
+    ),
+  );
+  assert.equal(instance.getMetrics().total_invocations, 3);
+  assert.ok(result.capabilities.every((item) => /not been verified/.test(item.verification_scope)));
+});
+
+test('mock inference probes use only bounded synthetic content and state their verification scope', async () => {
+  const instance = provider(
+    async (url, options) => {
+      if (url.endsWith('audio/transcriptions')) {
+        const file = options.body.get('file');
+        const bytes = Buffer.from(await file.arrayBuffer());
+        assert.equal(file.name, 'synthetic-silence.wav');
+        assert.equal(bytes.length, 32044);
+        assert.ok(bytes.subarray(44).every((value) => value === 0));
+        return json({ text: '' });
+      }
+      const body = JSON.parse(options.body);
+      assert.equal(body.store, false);
+      assert.ok(body.max_output_tokens <= 256);
+      return json(
+        completed(body.model === 'host-vision-model' ? 'red' : { facts: [], questions: [] }),
+      );
+    },
+    { visionModel: 'host-vision-model', transcriptionModel: 'host-asr-model' },
+  );
+  const result = await instance.probe({ verifyCapabilities: true });
+  assert.ok(result.capabilities.every((item) => item.capability_verified && item.reachable));
+  assert.deepEqual(
+    result.capabilities.map((item) => item.verification),
+    ['structured_output_probe', 'image_input_probe', 'audio_input_probe'],
+  );
+  assert.ok(result.capabilities.every((item) => /not assessed/.test(item.verification_scope)));
+});
+
+test('mock authentication failures and probe mismatches stay unverified without leaking upstream bodies', async () => {
+  const failed = provider(
+    async () => new Response(`Private upstream body: ${apiKey}`, { status: 401 }),
+  );
+  const result = await failed.probe();
+  assert.equal(
+    result.capabilities[0].reachable,
+    true,
+    'An HTTP authentication response establishes reachability, not authorization.',
+  );
+  assert.equal(result.capabilities[0].capability_verified, false);
+  assert.equal(result.capabilities[0].error_code, 'PROVIDER_HTTP_ERROR');
+  assert.equal(result.capabilities[1].configured, false);
+  assert.ok(!JSON.stringify({ result, metrics: failed.getMetrics() }).includes(apiKey));
+  const mismatch = provider(async () => json(completed('blue')), {
+    visionModel: 'host-vision-model',
+  });
+  const check = await mismatch.probe({ verifyCapabilities: true, capabilities: ['vision'] });
+  assert.equal(check.capabilities[0].capability_verified, false);
+  assert.equal(check.capabilities[0].error_code, 'PROVIDER_PROBE_MISMATCH');
 });

@@ -10,6 +10,12 @@ const state = {
   schedules: [],
   plan: [],
   overview: null,
+  profiles: [],
+  diagnostics: null,
+  evaluation: null,
+  graph: null,
+  interviews: [],
+  interview: null,
   selectedEntity: '',
   knowledge: null,
   questions: null,
@@ -20,6 +26,7 @@ const state = {
   entityLoading: false,
   generation: 0,
   entityGeneration: 0,
+  interviewGeneration: 0,
   loaded: new Set(),
   updatedAt: null,
 };
@@ -53,19 +60,33 @@ const pages = {
     description: '处理缺失、冲突或不明确的信息，也可以上传补充材料。',
     index: '04 / QUESTIONS',
   },
+  interview: {
+    label: '学习访谈',
+    icon: 'question',
+    title: '一次说清一个问题',
+    description: '根据缺失和冲突继续访谈，回答提取后进入待确认知识。',
+    index: '05 / INTERVIEW',
+  },
+  graph: {
+    label: '知识关系',
+    icon: 'entity',
+    title: '查看知识之间的联系',
+    description: '围绕企业与产品查看有证据支持的关系，并保留适用条件。',
+    index: '06 / RELATIONS',
+  },
   jobs: {
     label: '任务记录',
     icon: 'jobs',
     title: '采集与学习任务',
     description: '查看持久化任务的执行状态，处理失败或取消排队任务。',
-    index: '05 / JOBS',
+    index: '07 / JOBS',
   },
   settings: {
     label: '运行设置',
     icon: 'settings',
     title: '连接与自动同步',
     description: '查看当前服务能力，设置资料库的定期同步。',
-    index: '06 / SETTINGS',
+    index: '08 / SETTINGS',
   },
 };
 
@@ -156,6 +177,43 @@ function sourceTitle(source) {
 }
 function currentEntity() {
   return state.entities.find((entity) => entityKey(entity) === state.selectedEntity) ?? null;
+}
+function clearEntityView() {
+  state.knowledge = null;
+  state.questions = null;
+  state.conversation = [];
+  state.graph = null;
+  state.interviews = [];
+  state.interview = null;
+  state.entityGeneration++;
+  state.interviewGeneration++;
+}
+function captureEntityView() {
+  return {
+    session: state.session,
+    generation: state.generation,
+    entityGeneration: state.entityGeneration,
+    interviewGeneration: state.interviewGeneration,
+    entity: state.selectedEntity,
+  };
+}
+function currentView(view) {
+  return (
+    Boolean(state.session) &&
+    state.session === view.session &&
+    state.generation === view.generation &&
+    state.entityGeneration === view.entityGeneration &&
+    state.interviewGeneration === view.interviewGeneration &&
+    state.selectedEntity === view.entity
+  );
+}
+function beginInterviewOperation() {
+  state.interviewGeneration++;
+  return captureEntityView();
+}
+function acceptInterview(view, result) {
+  if (currentView(view) && (result.entity_key ?? entityKey(result.entity)) === view.entity)
+    state.interview = result;
 }
 function entityPayload(entity) {
   return { type: entity.type, id: entity.id, label: entity.label };
@@ -260,6 +318,12 @@ const service = {
   jobs: () => api('/jobs'),
   schedules: () => api('/schedules'),
   plan: () => api('/plan'),
+  profiles: () => api('/profiles'),
+  diagnostics: () => api('/diagnostics'),
+  evaluation: () => api('/evaluation'),
+  graph: (entity) =>
+    api(`/graph${query({ entity, includeCandidates: true, includeHistory: true })}`),
+  interviews: (entity) => api(`/interviews${query({ entity })}`),
   knowledge: (entity) => api(`/knowledge${query({ entity })}`),
   questions: (entity) => api(`/questions${query({ entity })}`),
   conversation: (entity) => api(`/conversation${query({ entity })}`),
@@ -303,6 +367,12 @@ function notify(message, isError = false) {
 }
 
 function endSession(message = '') {
+  state.profiles = [];
+  state.diagnostics = null;
+  state.evaluation = null;
+  state.graph = null;
+  state.interviews = [];
+  state.interview = null;
   state.token = '';
   state.session = null;
   state.generation++;
@@ -337,9 +407,7 @@ async function loadEntity() {
   const entity = state.selectedEntity;
   const generation = ++state.entityGeneration;
   if (!entity) {
-    state.knowledge = null;
-    state.questions = null;
-    state.conversation = [];
+    clearEntityView();
     return [];
   }
   state.entityLoading = true;
@@ -347,18 +415,31 @@ async function loadEntity() {
     service.knowledge(entity),
     service.questions(entity),
     service.conversation(entity),
+    service.graph(entity),
+    canOperate() ? service.interviews(entity) : Promise.resolve({ items: [] }),
   ]);
   if (generation !== state.entityGeneration || entity !== state.selectedEntity || !state.session)
     return [];
-  const keys = ['knowledge', 'questions', 'conversation'];
+  const keys = ['knowledge', 'questions', 'conversation', 'graph', 'interviews'];
   const errors = [];
   results.forEach((result, index) => {
     if (result.status === 'fulfilled')
-      state[keys[index]] = index === 2 ? (result.value.items ?? []) : result.value;
+      state[keys[index]] = [2, 4].includes(index) ? (result.value.items ?? []) : result.value;
     else errors.push(errorText(result.reason));
   });
-  state.entityLoading = false;
-  return errors;
+  state.interview =
+    state.interviews.find((row) => row.id === state.interview?.id) ?? state.interviews[0] ?? null;
+  if (state.interview) {
+    try {
+      const view = beginInterviewOperation();
+      const full = await api(`/interview${query({ session_id: state.interview.id })}`);
+      acceptInterview(view, full);
+    } catch (error) {
+      errors.push(errorText(error));
+    }
+  }
+  if (generation === state.entityGeneration) state.entityLoading = false;
+  return generation === state.entityGeneration ? errors : [];
 }
 
 async function refresh({ quiet = false } = {}) {
@@ -375,6 +456,9 @@ async function refresh({ quiet = false } = {}) {
     ['jobs', service.jobs],
     ['schedules', service.schedules],
     ['plan', service.plan],
+    ['profiles', service.profiles],
+    ['diagnostics', service.diagnostics],
+    ['evaluation', service.evaluation],
   ];
   const results = await Promise.allSettled(tasks.map(([, call]) => call()));
   if (generation !== state.generation || !state.session) return;
@@ -382,7 +466,9 @@ async function refresh({ quiet = false } = {}) {
   results.forEach((result, index) => {
     const key = tasks[index][0];
     if (result.status === 'fulfilled') {
-      state[key] = key === 'overview' ? result.value : (result.value.items ?? []);
+      state[key] = ['overview', 'diagnostics', 'evaluation'].includes(key)
+        ? result.value
+        : (result.value.items ?? []);
       state.loaded.add(key);
     } else
       errors.push(
@@ -391,11 +477,10 @@ async function refresh({ quiet = false } = {}) {
   });
   if (!state.entities.some((entity) => entityKey(entity) === state.selectedEntity)) {
     state.selectedEntity = entityKey(state.entities[0]);
-    state.knowledge = null;
-    state.questions = null;
-    state.conversation = [];
+    clearEntityView();
   }
-  if (['entities', 'questions'].includes(state.page)) errors.push(...(await loadEntity()));
+  if (['entities', 'questions', 'interview', 'graph'].includes(state.page))
+    errors.push(...(await loadEntity()));
   if (generation !== state.generation || !state.session) return;
   state.loading = false;
   $('refresh').disabled = false;
@@ -412,15 +497,13 @@ function navigate(page, entity) {
   const changed = entity && entityKey(entity) !== state.selectedEntity;
   if (entity) state.selectedEntity = entityKey(entity);
   if (changed) {
-    state.knowledge = null;
-    state.questions = null;
-    state.conversation = [];
+    clearEntityView();
   }
   state.page = page;
   if (location.hash !== `#${page}`) history.replaceState(null, '', `#${page}`);
   render();
   $('main').focus({ preventScroll: true });
-  if (['entities', 'questions'].includes(page)) {
+  if (['entities', 'questions', 'interview', 'graph'].includes(page)) {
     loadEntity().then((errors) => {
       if (!state.session) return;
       render();
@@ -495,6 +578,8 @@ function render() {
     materials: renderMaterials,
     entities: renderEntities,
     questions: renderQuestions,
+    interview: renderInterview,
+    graph: renderGraph,
     jobs: renderJobs,
     settings: renderSettings,
   }[state.page];
@@ -542,7 +627,19 @@ function table(headers, rows) {
           headers.map((heading) => el('th', { scope: 'col', text: heading })),
         ),
       ),
-      el('tbody', {}, rows),
+      el(
+        'tbody',
+        {},
+        rows.map((row) =>
+          Array.isArray(row)
+            ? el(
+                'tr',
+                {},
+                row.map((cell) => el('td', {}, cell)),
+              )
+            : row,
+        ),
+      ),
     ),
   );
 }
@@ -879,9 +976,7 @@ function entityPicker() {
 
 async function selectEntity(key) {
   state.selectedEntity = key;
-  state.knowledge = null;
-  state.questions = null;
-  state.conversation = [];
+  clearEntityView();
   const loading = loadEntity();
   render();
   const errors = await loading;
@@ -1289,21 +1384,24 @@ function renderQuestions() {
         el(
           'div',
           { class: 'conversation' },
-          state.conversation
-            .slice(-20)
-            .map((message) =>
+          state.conversation.slice(-20).map((message) =>
+            el(
+              'article',
+              { class: `conversation-message ${message.role === 'user' ? 'user' : ''}` },
               el(
-                'article',
-                { class: `conversation-message ${message.role === 'user' ? 'user' : ''}` },
-                el(
-                  'div',
-                  { class: 'conversation-meta' },
-                  el('strong', { text: message.role === 'user' ? '人工补充' : '采集 Agent' }),
-                  el('small', { text: timeText(message.created_at) }),
-                ),
-                el('p', { text: message.text }),
+                'div',
+                { class: 'conversation-meta' },
+                el('strong', { text: message.role === 'user' ? '人工补充' : '采集 Agent' }),
+                el('small', { text: timeText(message.created_at) }),
               ),
+              el('p', {
+                text:
+                  message.kind === 'pause' && message.text === 'user_paused'
+                    ? '暂停访谈，稍后继续。'
+                    : message.text,
+              }),
             ),
+          ),
         ),
       )
     : null;
@@ -1312,7 +1410,15 @@ function renderQuestions() {
 
 function jobLabel(kind) {
   return (
-    { sync: '同步资料库', learn: '采集与学习', analyze: '分析资料' }[kind] || kind || '后台任务'
+    {
+      sync: '同步资料库',
+      learn: '采集与学习',
+      analyze: '分析资料',
+      diagnose: '连接诊断',
+      evaluate: '质量评估',
+    }[kind] ||
+    kind ||
+    '后台任务'
   );
 }
 function jobBadge(job) {
@@ -1430,6 +1536,7 @@ function renderSettings() {
       capabilityRow('语义提取', capabilities.extract),
       capabilityRow('语音转写', capabilities.transcribe),
       capabilityRow('图片理解', capabilities.vision),
+      capabilityRow('画册页面理解', capabilities.page_vision),
     ),
   );
   const automatic = panel(
@@ -1508,7 +1615,673 @@ function renderSettings() {
       }),
     ),
   );
-  return el('div', { class: 'settings-block' }, settings, automatic, account);
+  return el(
+    'div',
+    { class: 'settings-block' },
+    settings,
+    renderDiagnostics(),
+    renderEvaluation(),
+    automatic,
+    account,
+  );
+}
+
+function regionFields(form, regions) {
+  if (regions.length <= 1) return () => null;
+  form.append(
+    el('p', {
+      class: 'subtle-note',
+      text: '选择属于本对象的页面或片段。不同型号应分别关联；归属保存后，学习范围会固定在这些片段。',
+    }),
+  );
+  const choices = regions.map((region) => ({
+    region,
+    input: checkField(
+      form,
+      `${region.id} · ${(region.identities ?? []).join(' / ') || region.preview?.slice(0, 120) || '资料片段'}`,
+    ),
+  }));
+  return () => {
+    const selected = choices
+      .filter((row) => row.input.checked)
+      .flatMap((row) => row.region.segment_ids);
+    if (!selected.length) throw new Error('请选择至少一个属于本对象的页面或片段。');
+    return [...new Set(selected)];
+  };
+}
+
+function goalDialog() {
+  const entity = currentEntity();
+  if (!entity) return;
+  formDialog(
+    '调整学习目标',
+    '选择本次需要补全的资料范围，已确认的知识会保留。',
+    (form) => {
+      const profile = field(form, '学习目标', { tag: 'select', required: true });
+      profile.append(
+        ...state.profiles
+          .filter((row) => row.entity_type === entity.type)
+          .map((row) => el('option', { value: row.id, text: row.label })),
+      );
+      profile.value =
+        entity.profile_id ?? (entity.type === 'product' ? 'product.core' : 'company.overview');
+      const aliases = field(form, '已确认的别名', {
+        tag: 'textarea',
+        rows: 3,
+        value: (entity.aliases ?? []).join('\n'),
+        help: '每行一个别名；后续资料归属识别会使用这些称呼。',
+      });
+      return { profile, aliases };
+    },
+    async ({ profile, aliases }) => {
+      await service.createEntity({
+        entity: entityPayload(entity),
+        profile_id: profile.value,
+        aliases: aliases.value
+          .split('\n')
+          .map((x) => x.trim())
+          .filter(Boolean),
+      });
+      return '学习目标与别名已保存。';
+    },
+  );
+}
+
+const interviewStatuses = {
+  waiting_answer: '等待回答',
+  processing: '正在提取回答',
+  waiting_review: '等待知识确认',
+  paused: '已暂停',
+  completed: '当前目标已完成',
+};
+function renderInterview() {
+  if (!canOperate())
+    return empty('学习访谈需要操作权限', '只读角色可以在企业与产品页查看已确认知识。');
+  if (!currentEntity())
+    return empty(
+      '先选择一个企业或产品',
+      '添加对象后即可开始访谈。',
+      button('添加企业 / 产品', createEntityDialog, 'primary'),
+    );
+  const selected =
+    (state.interview?.entity_key ?? entityKey(state.interview?.entity)) === state.selectedEntity
+      ? state.interview
+      : null;
+  const toolbar = el(
+    'div',
+    { class: 'actions' },
+    entityPicker(),
+    button('学习目标与别名', goalDialog, 'small'),
+    button(
+      '开始新访谈',
+      () =>
+        mutate(async () => {
+          const view = beginInterviewOperation();
+          const created = await api('/interviews', {
+            method: 'POST',
+            body: { entity: entityPayload(currentEntity()), request_id: requestId() },
+          });
+          acceptInterview(view, created);
+        }, '访谈已开始。'),
+      'primary small',
+    ),
+  );
+  if (state.entityLoading)
+    return el(
+      'div',
+      { class: 'settings-block' },
+      toolbar,
+      el('p', { class: 'loading', text: '正在读取所选对象的访谈…' }),
+    );
+  if (!selected)
+    return el(
+      'div',
+      { class: 'settings-block' },
+      toolbar,
+      empty('从当前缺口开始', '系统会先处理冲突、身份和关键缺失，再根据回答决定下一步。'),
+    );
+  const history = el(
+    'div',
+    { class: 'panel-body' },
+    (selected.messages ?? []).map((message) =>
+      el(
+        'div',
+        { class: 'evidence' },
+        el('strong', {
+          text: `${message.role === 'assistant' ? '学习助手' : '你的回答'} · ${timeText(message.created_at)}`,
+        }),
+        el('p', {
+          text:
+            message.kind === 'pause' && message.text === 'user_paused'
+              ? '暂停访谈，稍后继续。'
+              : message.text,
+        }),
+      ),
+    ),
+  );
+  const question = selected.current_question;
+  const controls = el(
+    'div',
+    { class: 'actions' },
+    button('更新进度 / 下一问', () => interviewAction('advance'), 'small'),
+    button(
+      '查看学习记忆',
+      async () => {
+        try {
+          const view = captureEntityView();
+          const memory = await api(`/interview/memory${query({ session_id: selected.id })}`);
+          if (!currentView(view)) return;
+          openDialog(
+            '学习记忆与依据',
+            el(
+              'div',
+              {},
+              el('p', {
+                text: '已确认知识、纠正、别名、访谈原文与提问偏好分别保存。访谈原文不会自动成为事实。',
+              }),
+              el('pre', { class: 'raw-data', text: valueText(memory) }),
+            ),
+          );
+        } catch (error) {
+          notify(errorText(error), true);
+        }
+      },
+      'small',
+    ),
+    selected.status === 'paused'
+      ? button('继续访谈', () => interviewAction('resume'), 'primary small')
+      : button('暂停访谈', () => interviewAction('pause'), 'small'),
+  );
+  if (selected.status === 'waiting_review')
+    controls.append(button('核对候选知识', () => navigate('entities'), 'primary small'));
+  if (question && selected.status === 'waiting_answer')
+    controls.prepend(
+      button('回答这个问题', interviewReplyDialog, 'primary'),
+      button('暂时不知道', interviewUnknown, 'small'),
+      button('换一种问法', () => interviewFeedback('not_helpful'), 'small'),
+    );
+  const chooser = el(
+    'select',
+    {
+      'aria-label': '选择访谈记录',
+      onchange: async (event) => {
+        try {
+          const view = beginInterviewOperation();
+          const result = await api(`/interview${query({ session_id: event.target.value })}`);
+          acceptInterview(view, result);
+          if (currentView(view)) render();
+        } catch (error) {
+          notify(errorText(error), true);
+        }
+      },
+    },
+    state.interviews.map((row) =>
+      el('option', {
+        value: row.id,
+        text: `${timeText(row.created_at)} · ${interviewStatuses[row.status] ?? row.status}`,
+      }),
+    ),
+  );
+  chooser.value = selected.id;
+  return el(
+    'div',
+    { class: 'settings-block' },
+    toolbar,
+    chooser,
+    panel(
+      interviewStatuses[selected.status] ?? selected.status,
+      '进度依据最近一次评估；完成审核后点击更新进度。',
+      el(
+        'div',
+        { class: 'panel-body' },
+        question
+          ? el('h2', { text: question.question })
+          : el('p', {
+              text:
+                selected.status === 'processing'
+                  ? '回答已保存，正在等待后台分析。'
+                  : selected.status === 'completed'
+                    ? '当前目标所需信息已经满足。'
+                    : selected.status === 'waiting_review'
+                      ? '请先确认、纠正或拒绝提取出的候选知识。'
+                      : '访谈与未完成事项均已保存。',
+            }),
+        el('p', {
+          class: 'field-help',
+          text: `仍有 ${selected.readiness?.open_questions ?? '—'} 项待处理。回答会先作为资料学习，确认后才进入可复用知识。`,
+        }),
+        controls,
+      ),
+    ),
+    panel('访谈记录', '重启服务后可以继续；历史回答保留原始内容。', history),
+  );
+}
+function interviewReplyDialog() {
+  const session = state.interview;
+  const request_id = requestId();
+  formDialog(
+    '回答访谈问题',
+    session.current_question.question,
+    (form) =>
+      field(form, '你的回答', {
+        tag: 'textarea',
+        rows: 6,
+        required: true,
+        maxlength: 20000,
+        help: '请保留单位、适用型号和条件；不确定的部分可以直接说明。',
+      }),
+    async (input) => {
+      const view = beginInterviewOperation();
+      const result = await api('/interview/reply', {
+        method: 'POST',
+        body: {
+          session_id: session.id,
+          expected_version: session.version,
+          question_id: session.current_question.id,
+          text: input.value,
+          request_id,
+        },
+      });
+      acceptInterview(view, result);
+      return '回答已保存并进入分析队列。';
+    },
+    '提交回答',
+  );
+}
+function interviewAction(action) {
+  const session = state.interview;
+  return mutate(async () => {
+    const view = beginInterviewOperation();
+    const result = await api(`/interview/${action}`, {
+      method: 'POST',
+      body: { session_id: session.id, expected_version: session.version },
+    });
+    acceptInterview(view, result);
+  }, '访谈进度已更新。');
+}
+function interviewUnknown() {
+  const session = state.interview;
+  return mutate(async () => {
+    const view = beginInterviewOperation();
+    const result = await api('/interview/reply', {
+      method: 'POST',
+      body: {
+        session_id: session.id,
+        expected_version: session.version,
+        question_id: session.current_question.id,
+        text: '暂时不知道',
+        request_id: `defer:${session.id}:${session.version}`,
+      },
+    });
+    acceptInterview(view, result);
+  }, '已保留未完成问题，可继续访谈后补充。');
+}
+function interviewFeedback(outcome) {
+  const session = state.interview;
+  return mutate(async () => {
+    const view = beginInterviewOperation();
+    const result = await api('/interview/feedback', {
+      method: 'POST',
+      body: { session_id: session.id, expected_version: session.version, outcome },
+    });
+    acceptInterview(view, result);
+  }, '提问偏好已保存，未完成事项仍会保留。');
+}
+
+function renderDiagnostics() {
+  const report = state.diagnostics?.report;
+  const rows = report?.processors ?? [];
+  const body = el(
+    'div',
+    { class: 'panel-body' },
+    el('p', {
+      text: report
+        ? `最近检查 ${timeText(report.checked_at)}`
+        : '尚未运行连接诊断。配置存在、网络可达和能力验证会分别显示。',
+    }),
+    rows.map((row) =>
+      el(
+        'div',
+        { class: 'settings-row' },
+        el(
+          'div',
+          {},
+          el('strong', {
+            text:
+              {
+                python: 'Python 解析进程',
+                pdf: 'PDF 解析依赖',
+                docx: 'Word 解析依赖',
+                xlsx: 'Excel 解析依赖',
+                image: '图片解析依赖',
+                ocr: 'OCR 语言包',
+                extraction: '语义提取',
+                vision: '图片与画册理解',
+                transcription: '语音转写',
+                library: '企业资料库',
+              }[row.capability] ?? row.capability,
+          }),
+          el('p', { text: `${row.model ?? ''}${row.error_code ? ` · ${row.error_code}` : ''}` }),
+          row.verification_scope
+            ? el('p', {
+                class: 'field-help',
+                text:
+                  {
+                    local_process_probe: '本地解析进程已成功启动。',
+                    model_metadata: '模型信息可读取；尚未验证推理或模态支持。',
+                    structured_output_probe:
+                      '合成内容的结构化输出请求成功；企业资料提取准确率尚未评估。',
+                    image_input_probe: '已识别合成纯色图片；画册、文字和图表识别质量尚未评估。',
+                    audio_input_probe:
+                      '接口接受了 1 秒静音录音；语音识别与说话人区分准确率尚未评估。',
+                    library_list_probe: '已列出本企业目录；尚未验证文件下载与逐份文件权限。',
+                  }[row.verification] ??
+                  (['pdf', 'docx', 'xlsx', 'image', 'ocr'].includes(row.capability)
+                    ? '仅检查依赖或语言包是否可用，识别质量需要使用真实资料验收。'
+                    : row.verification_scope),
+              })
+            : null,
+          row.requested_languages
+            ? el('p', {
+                class: 'field-help',
+                text: `请求语言：${row.requested_languages.join('、')}；已安装：${row.installed_languages?.join('、') || '无'}；缺少：${row.missing_languages?.join('、') || '无'}`,
+              })
+            : null,
+        ),
+        badge(
+          row.capability_verified
+            ? ['audio_input_probe', 'image_input_probe', 'structured_output_probe'].includes(
+                row.verification,
+              )
+              ? '最小接口探测通过'
+              : '检查通过'
+            : row.reachable
+              ? '可达，能力待验证'
+              : row.configured
+                ? '已配置，尚未验证可用'
+                : '未配置',
+          row.capability_verified ? 'active' : 'outline',
+        ),
+      ),
+    ),
+  );
+  if (report)
+    body.append(
+      el(
+        'details',
+        {},
+        el('summary', { text: '完整诊断记录与验证范围' }),
+        el('pre', { class: 'raw-data', text: valueText(report) }),
+      ),
+    );
+  if (state.diagnostics?.metrics)
+    body.append(
+      el(
+        'details',
+        {},
+        el('summary', { text: '已记录的调用用量与费用估算' }),
+        el('pre', { class: 'raw-data', text: valueText(state.diagnostics.metrics) }),
+      ),
+    );
+  if (canOperate())
+    body.append(
+      el(
+        'div',
+        { class: 'actions' },
+        button(
+          '检查配置与连接',
+          () => queueAdvanced('diagnose', { verifyCapabilities: false }),
+          'small',
+        ),
+        button(
+          '执行最小能力验证',
+          () => queueAdvanced('diagnose', { verifyCapabilities: true }),
+          'small',
+        ),
+      ),
+    );
+  return panel(
+    '连接诊断',
+    '能力验证会向已配置服务发送少量合成测试内容，并可能产生服务费用。',
+    body,
+  );
+}
+function renderEvaluation() {
+  const report = state.evaluation;
+  const percentage = (value) =>
+    value == null ? '无可计数样本' : `${Math.round(value * 10000) / 100}%`;
+  const body = el(
+    'div',
+    { class: 'panel-body' },
+    report
+      ? el(
+          'div',
+          {},
+          el('p', {
+            text: `${report.mode === 'fixture' ? '合成流程验证' : '已配置模型评估'} · ${timeText(report.generated_at)} · ${report.passed}/${report.fixture_count} 样例完全匹配`,
+          }),
+          el('p', {
+            text: `精确率 ${percentage(report.precision)} · 召回率 ${percentage(report.recall)} · 引用有效率 ${percentage(report.evidence_validity)}`,
+          }),
+          el('p', {
+            class: 'field-help',
+            text: '这些结果只覆盖已标注的合成文本样例。语音、图片与实际企业资料仍需单独验收。',
+          }),
+        )
+      : el('p', { text: '运行带标准答案的样例，检查遗漏、错误事实和无效引用。' }),
+  );
+  if (canOperate())
+    body.append(
+      el(
+        'div',
+        { class: 'actions' },
+        button('运行合成流程验证', () => queueAdvanced('evaluate', { mode: 'fixture' }), 'small'),
+        state.session.capabilities?.extract
+          ? button(
+              '评估已配置模型',
+              () => queueAdvanced('evaluate', { mode: 'configured_provider' }),
+              'small',
+            )
+          : null,
+      ),
+    );
+  return panel('质量评估', '流程验证使用确定性样例；模型评估会实际调用服务。', body);
+}
+function queueAdvanced(kind, args) {
+  return mutate(
+    () => service.enqueue({ kind, args, request_id: requestId() }),
+    '任务已加入队列，请在任务完成后刷新结果。',
+  );
+}
+
+function renderGraph() {
+  if (!currentEntity()) return empty('先选择企业或产品', '确认知识后即可查看有来源的关系。');
+  const graph = state.graph;
+  const rows = graph?.edges ?? graph?.items ?? [];
+  return el(
+    'div',
+    { class: 'settings-block' },
+    el(
+      'div',
+      { class: 'actions' },
+      entityPicker(),
+      canOperate() ? button('添加有依据的关系', graphProposeDialog, 'small') : null,
+    ),
+    panel(
+      '知识关系',
+      '关系保留证据与适用条件；来源失效或出现冲突后，消费者读取会排除相关关系。',
+      rows.length
+        ? table(
+            ['关系', '对象或描述', '状态', '证据'],
+            rows.map((edge) => [
+              {
+                describes_material: '材质说明',
+                describes_process: '工艺说明',
+                describes_facility: '设施说明',
+                reports_certification: '认证声明',
+                describes_application: '应用说明',
+                describes_capability: '能力与条件',
+                manufactures: '制造关系',
+                supplies_product: '供应关系',
+              }[edge.predicate] ?? edge.predicate,
+              edge.object?.label ?? edge.object?.id ?? '—',
+              edge.blocked_reasons?.length
+                ? '证据待处理'
+                : edge.origin === 'derived'
+                  ? '来自已确认知识'
+                  : ({
+                      candidate: '待确认',
+                      confirmed: '已确认',
+                      rejected: '已拒绝',
+                      withdrawn: '已撤回',
+                    }[edge.status] ?? edge.status),
+              button(
+                '查看依据',
+                () =>
+                  openDialog(
+                    '关系与依据',
+                    el(
+                      'div',
+                      {},
+                      el('pre', { class: 'raw-data', text: valueText(edge) }),
+                      canReview() && edge.status === 'candidate'
+                        ? button('确认关系', () => graphReview(edge, 'confirm'), 'primary small')
+                        : null,
+                      canReview() && edge.status === 'candidate'
+                        ? button('拒绝关系', () => graphReview(edge, 'reject'), 'small')
+                        : null,
+                      canReview() && edge.status === 'confirmed' && edge.origin !== 'derived'
+                        ? button('撤回关系', () => graphReview(edge, 'withdraw'), 'small')
+                        : null,
+                    ),
+                  ),
+                'small',
+              ),
+            ]),
+          )
+        : empty('还没有可用关系', '先确认材质、工艺、应用、制造能力等带来源的知识。'),
+    ),
+    graph?.has_more
+      ? button(
+          `继续读取关系（已显示 ${rows.length} 条）`,
+          async () => {
+            const entity = state.selectedEntity;
+            try {
+              const next = await api(
+                `/graph${query({ entity, includeCandidates: true, includeHistory: true, offset: graph.next_offset })}`,
+              );
+              if (entity !== state.selectedEntity) return;
+              state.graph = {
+                ...next,
+                edges: [...new Map([...rows, ...next.edges].map((row) => [row.id, row])).values()],
+              };
+              render();
+            } catch (error) {
+              notify(errorText(error), true);
+            }
+          },
+          'small',
+        )
+      : null,
+    graph?.truncated
+      ? el('p', {
+          class: 'subtle-note',
+          text: '当前关系视图已达到分页或扫描上限，仍有内容未显示。请按企业或产品继续查询。',
+        })
+      : null,
+  );
+}
+async function graphProposeDialog() {
+  let definitions;
+  try {
+    definitions = (await api('/graph/predicates')).items;
+  } catch (error) {
+    notify(errorText(error), true);
+    return;
+  }
+  const entity = currentEntity();
+  const eligible = definitions.filter((row) =>
+    row.subject_type
+      ? row.subject_type === entity.type
+      : row.fields?.some((field) => field.startsWith(entity.type + '.')),
+  );
+  const request_id = requestId();
+  formDialog(
+    '添加知识关系',
+    '选取支持关系的原始事实。描述类关系保留完整表述；企业与产品关系需要资料明确说明制造或供应关系。',
+    (form) => {
+      const predicate = field(form, '关系类型', { tag: 'select', required: true });
+      predicate.append(
+        ...eligible.map((row) => el('option', { value: row.predicate, text: row.label })),
+      );
+      const evidence = field(form, '支持这条关系的事实', { tag: 'select', required: true });
+      const products = field(form, '关联产品（制造 / 供应关系）', { tag: 'select' });
+      products.append(
+        ...state.entities
+          .filter((row) => row.type === 'product')
+          .map((row) => el('option', { value: entityKey(row), text: entityLabel(row) })),
+      );
+      const fillFacts = () => {
+        const selected = eligible.find((row) => row.predicate === predicate.value);
+        evidence.replaceChildren(
+          ...(state.knowledge?.facts ?? [])
+            .filter(
+              (fact) =>
+                !fact.stale &&
+                ['candidate', 'confirmed'].includes(fact.status) &&
+                (selected.fields ?? [selected.subject_field]).includes(fact.field),
+            )
+            .map((fact) =>
+              el('option', { value: fact.id, text: `${fieldLabel(fact.field)} · ${fact.value}` }),
+            ),
+        );
+        products.disabled = selected.object_type !== 'product';
+        products.required = selected.object_type === 'product';
+      };
+      predicate.addEventListener('change', fillFacts);
+      fillFacts();
+      const reason = field(form, '依据与适用条件', {
+        tag: 'textarea',
+        rows: 3,
+        required: true,
+        maxlength: 2000,
+      });
+      return { predicate, evidence, products, reason };
+    },
+    async ({ predicate, evidence, products, reason }) => {
+      const definition = eligible.find((row) => row.predicate === predicate.value);
+      const fact = state.knowledge.facts.find((row) => row.id === evidence.value);
+      if (!fact) throw new Error('请先提取并核对相应资料字段，再建立关系。');
+      const object =
+        definition.object_type === 'product'
+          ? entityPayload(state.entities.find((row) => entityKey(row) === products.value))
+          : { type: definition.object_type, label: fact.value };
+      await api('/graph/propose', {
+        method: 'POST',
+        body: {
+          subject: entityPayload(entity),
+          predicate: predicate.value,
+          object,
+          evidence: [{ entity: entityPayload(entity), fact_id: fact.id }],
+          reason: reason.value,
+          request_id,
+        },
+      });
+      return '关系已保存为候选，请核对后确认。';
+    },
+    '保存候选关系',
+  );
+}
+
+function graphReview(edge, action) {
+  const request_id = requestId();
+  return mutate(async () => {
+    await api('/graph/review', {
+      method: 'POST',
+      body: { id: edge.id, action, reason: '在管理界面核对关系与来源后操作。', request_id },
+    });
+    $('action-dialog').close();
+  }, '关系审核已保存。');
 }
 
 function openDialog(title, content) {
@@ -1629,12 +2402,22 @@ function createEntityDialog() {
         rows: 2,
         placeholder: '每行一个别名或型号，用于识别资料归属。',
       });
-      return { type, label, id, aliases };
+      const profile = field(form, '学习目标', { tag: 'select', required: true });
+      const fillProfiles = () =>
+        profile.replaceChildren(
+          ...state.profiles
+            .filter((row) => row.entity_type === type.value)
+            .map((row) => el('option', { value: row.id, text: row.label })),
+        );
+      type.addEventListener('change', fillProfiles);
+      fillProfiles();
+      return { type, label, id, aliases, profile };
     },
-    async ({ type, label, id, aliases }) => {
+    async ({ type, label, id, aliases, profile }) => {
       const entity = { type: type.value, id: id.value.trim(), label: label.value.trim() };
       await service.createEntity({
         entity,
+        ...(profile.value ? { profile_id: profile.value } : {}),
         aliases: aliases.value
           .split(/[\n，,]/)
           .map((value) => value.trim())
@@ -1698,20 +2481,40 @@ function uploadDialog(entity = null, question = null) {
   );
 }
 
-function assignDialog(source) {
+async function assignDialog(source) {
   if (!state.entities.length) {
     createEntityDialog();
     return;
   }
+  let details;
+  try {
+    details = await service.source(source);
+  } catch (error) {
+    notify(errorText(error), true);
+    return;
+  }
+  const grouped = new Map();
+  for (const segment of details.parsed?.segments ?? []) {
+    const key =
+      segment.structure?.region_id ??
+      (segment.locator?.page ? `page:${segment.locator.page}` : segment.id);
+    if (!grouped.has(key)) grouped.set(key, { id: key, segment_ids: [], preview: '' });
+    grouped.get(key).segment_ids.push(segment.id);
+    grouped.get(key).preview = `${grouped.get(key).preview} ${segment.text}`.slice(0, 300);
+  }
   formDialog(
     '指定资料归属',
     `将「${source.filename || source.source_id}」关联到企业或产品。系统会对该对象创建分析任务。`,
-    (form) => entitySelect(form, '所属对象'),
+    (form) => ({
+      ...entitySelect(form, '所属对象'),
+      regions: regionFields(form, [...grouped.values()]),
+    }),
     async (target) => {
       await service.assign({
         source_id: source.source_id,
         revision: source.revision,
         entity: entityPayload(target.get()),
+        segment_ids: target.regions(),
       });
       return '资料归属已保存，分析任务已加入队列。';
     },
@@ -1754,12 +2557,21 @@ function classificationDialog(item) {
           }),
         );
       }
-      return entitySelect(form, '确认所属对象', { extra: extras, selected: entityKey(extras[0]) });
+      const target = entitySelect(form, '确认所属对象', {
+        extra: extras,
+        selected: entityKey(extras[0]),
+      });
+      const regions = regionFields(form, item.regions ?? []);
+      return { ...target, regions };
     },
     async (target) => {
       const entity = target.get();
       if (!entity) throw new Error('请选择企业或产品；没有可用对象时请先添加。');
-      await service.classify({ id: item.id, entity: entityPayload(entity) });
+      await service.classify({
+        id: item.id,
+        entity: entityPayload(entity),
+        segment_ids: target.regions(),
+      });
       return '资料归属已确认，后续分析请查看任务记录。';
     },
     '确认并处理',
@@ -2128,8 +2940,10 @@ function deferDialog(question) {
 }
 
 async function mutate(action, message) {
+  const generation = state.generation;
   try {
     await action();
+    if (generation !== state.generation || !state.session) return;
     const errors = await refresh({ quiet: true });
     if (state.session)
       notify(
@@ -2137,7 +2951,7 @@ async function mutate(action, message) {
         Boolean(errors?.length),
       );
   } catch (error) {
-    if (state.session) notify(errorText(error), true);
+    if (state.session && generation === state.generation) notify(errorText(error), true);
   }
 }
 function startJob(kind) {

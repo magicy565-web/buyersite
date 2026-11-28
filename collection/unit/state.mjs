@@ -38,6 +38,7 @@ export function openUnitState({ databasePath, enterpriseId, actorId, writeGuard 
     CREATE TABLE IF NOT EXISTS ku_receipts (tenant TEXT NOT NULL, id TEXT NOT NULL, digest TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(tenant,id));
     CREATE TABLE IF NOT EXISTS ku_meta (tenant TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(tenant,id));
     CREATE TABLE IF NOT EXISTS ku_events (tenant TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(tenant,id));
+    CREATE TABLE IF NOT EXISTS ku_invocations (tenant TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(tenant,id));
   `);
   let nested = false;
   function transaction(fn) {
@@ -83,10 +84,11 @@ export function openUnitState({ databasePath, enterpriseId, actorId, writeGuard 
       JSON.stringify(value),
     );
   }
-  function putEntity({ entity: input, aliases = [] }) {
+  function putEntity({ entity: input, aliases, profile_id }) {
     const entity = normalizeEntity(input);
     if (entity.id === INTAKE_ENTITY.id)
       throw new KnowledgeError('RESERVED_ENTITY', 'The intake entity is internal');
+    aliases ??= getEntity(entityKey(entity))?.aliases ?? [];
     if (!Array.isArray(aliases) || aliases.length > 30)
       throw new KnowledgeError('INVALID_ALIASES', 'Use at most 30 aliases');
     const values = [...new Set(aliases.map((alias) => requireText(alias, 'alias', 200)))];
@@ -95,6 +97,7 @@ export function openUnitState({ databasePath, enterpriseId, actorId, writeGuard 
       const value = {
         ...entity,
         aliases: values,
+        profile_id: profile_id ?? existing?.profile_id ?? null,
         created_at: existing?.created_at ?? new Date().toISOString(),
         updated_at: new Date().toISOString(),
       };
@@ -146,7 +149,14 @@ export function openUnitState({ databasePath, enterpriseId, actorId, writeGuard 
       .prepare('SELECT data FROM ku_catalog WHERE tenant=? ORDER BY rowid DESC')
       .all(enterpriseId)
       .map(json);
-  function bind({ source_id, revision, entity: input, method = 'human', evidence = [] }) {
+  function bind({
+    source_id,
+    revision,
+    entity: input,
+    method = 'human',
+    evidence = [],
+    segment_ids = null,
+  }) {
     const entity = normalizeEntity(input);
     requireText(source_id, 'source_id', 256);
     requireText(String(revision), 'revision', 128);
@@ -158,16 +168,34 @@ export function openUnitState({ databasePath, enterpriseId, actorId, writeGuard 
       entity,
       method,
       evidence,
+      segment_ids,
       actor_id: actorId,
       created_at: new Date().toISOString(),
     };
     return transaction(() => {
+      const prior = bindings(source_id, revision).find(
+        (row) => entityKey(row.entity) === entityKey(entity),
+      );
+      if (
+        prior &&
+        stableId([...(prior.segment_ids ?? [])].sort()) !==
+          stableId([...(segment_ids ?? [])].sort())
+      )
+        throw new KnowledgeError(
+          'SEGMENT_SCOPE_LOCKED',
+          'A previously assigned source scope cannot be replaced',
+        );
+      const bound = {
+        ...value,
+        entity: prior?.entity ?? value.entity,
+        created_at: prior?.created_at ?? value.created_at,
+      };
       db.prepare('INSERT OR REPLACE INTO ku_bindings VALUES (?,?,?,?,?)').run(
         enterpriseId,
         source_id,
         String(revision),
         entityKey(entity),
-        JSON.stringify(value),
+        JSON.stringify(bound),
       );
       event('source.assigned', {
         source_id,
@@ -175,7 +203,7 @@ export function openUnitState({ databasePath, enterpriseId, actorId, writeGuard 
         entity_key: entityKey(entity),
         method,
       });
-      return value;
+      return bound;
     });
   }
   function bindings(sourceId, revision) {
@@ -253,10 +281,20 @@ export function openUnitState({ databasePath, enterpriseId, actorId, writeGuard 
       .all(enterpriseId, entityKey(entity), Math.min(Math.max(limit, 1), 500))
       .map(json)
       .reverse();
-  function receipt(id, digest) {
+  function receipt(id, digest, { legacyDigests = [] } = {}) {
     const previous = db
       .prepare('SELECT digest,data FROM ku_receipts WHERE tenant=? AND id=?')
       .get(enterpriseId, id);
+    if (previous && previous.digest !== digest && legacyDigests.includes(previous.digest))
+      return transaction(() => {
+        db.prepare('UPDATE ku_receipts SET digest=? WHERE tenant=? AND id=? AND digest=?').run(
+          digest,
+          enterpriseId,
+          id,
+          previous.digest,
+        );
+        return receipt(id, digest);
+      });
     if (previous && previous.digest !== digest)
       throw new KnowledgeError(
         'REQUEST_CONFLICT',
@@ -298,6 +336,86 @@ export function openUnitState({ databasePath, enterpriseId, actorId, writeGuard 
       );
       return value;
     });
+  function saveMetrics(snapshot) {
+    if (!Array.isArray(snapshot?.invocations) || snapshot.invocations.length > 100) return;
+    const rows = snapshot.invocations.map((event) => {
+      const value = {
+        id: requireText(event.id, 'invocation.id', 100),
+        operation: requireText(event.operation, 'operation', 100),
+        model: requireText(event.model, 'model', 100),
+        started_at: requireText(event.started_at, 'started_at', 100),
+        outcome: event.outcome === 'succeeded' ? 'succeeded' : 'failed',
+        reachable: event.reachable === true,
+        latency_ms: Number.isFinite(event.latency_ms) ? Math.max(0, event.latency_ms) : 0,
+        usage: null,
+        estimated_cost: null,
+      };
+      if (/^[A-Z][A-Z0-9_]{0,79}$/.test(event.error_code)) value.error_code = event.error_code;
+      const usage = {};
+      for (const key of [
+        'input_tokens',
+        'output_tokens',
+        'total_tokens',
+        'seconds',
+        'cached_input_tokens',
+        'audio_input_tokens',
+        'text_input_tokens',
+      ])
+        if (Number.isFinite(event.usage?.[key]) && event.usage[key] >= 0)
+          usage[key] = event.usage[key];
+      if (Object.keys(usage).length) value.usage = usage;
+      if (
+        /^[A-Z]{3}$/.test(event.estimated_cost?.currency) &&
+        Number.isFinite(event.estimated_cost?.amount) &&
+        event.estimated_cost.amount >= 0
+      )
+        value.estimated_cost = {
+          currency: event.estimated_cost.currency,
+          amount: event.estimated_cost.amount,
+          basis: 'host_configured_rates',
+        };
+      return value;
+    });
+    transaction(() => {
+      for (const row of rows)
+        db.prepare('INSERT OR IGNORE INTO ku_invocations VALUES (?,?,?)').run(
+          enterpriseId,
+          row.id,
+          JSON.stringify(row),
+        );
+    });
+  }
+  function metrics() {
+    const total = db
+      .prepare('SELECT COUNT(*) AS n FROM ku_invocations WHERE tenant=?')
+      .get(enterpriseId).n;
+    const rows = db
+      .prepare('SELECT data FROM ku_invocations WHERE tenant=? ORDER BY rowid DESC LIMIT 100')
+      .all(enterpriseId)
+      .map(json);
+    const byModel = db
+      .prepare(
+        `SELECT json_extract(data,'$.model') AS model,
+      COUNT(*) AS invocations,
+      SUM(CASE WHEN json_extract(data,'$.outcome')='failed' THEN 1 ELSE 0 END) AS failed,
+      SUM(json_extract(data,'$.usage.input_tokens')) AS input_tokens,
+      SUM(json_extract(data,'$.usage.output_tokens')) AS output_tokens,
+      SUM(json_extract(data,'$.usage.seconds')) AS audio_seconds,
+      SUM(CASE WHEN json_extract(data,'$.estimated_cost.amount') IS NULL THEN 1 ELSE 0 END) AS unpriced_invocations,
+      json_extract(data,'$.estimated_cost.currency') AS currency,
+      SUM(json_extract(data,'$.estimated_cost.amount')) AS estimated_cost
+      FROM ku_invocations WHERE tenant=? GROUP BY model,currency`,
+      )
+      .all(enterpriseId);
+    return {
+      total_invocations: total,
+      retained_invocations: rows.length,
+      by_model_and_currency: byModel,
+      invocations: rows,
+      scope:
+        'Invocations observed at guarded source/job checkpoints (up to 100 recent provider calls per checkpoint). Abrupt termination, cancellation or a custom provider exceeding that window may omit usage; this is not a billing ledger.',
+    };
+  }
   return {
     transaction,
     putEntity,
@@ -318,6 +436,8 @@ export function openUnitState({ databasePath, enterpriseId, actorId, writeGuard 
     saveReceipt,
     meta,
     setMeta,
+    saveMetrics,
+    metrics,
     audit: () =>
       db
         .prepare('SELECT data FROM ku_events WHERE tenant=? ORDER BY rowid DESC LIMIT 1000')

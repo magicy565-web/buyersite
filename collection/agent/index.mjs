@@ -19,6 +19,7 @@ export function createInformationAgent({
   provider,
   parserOptions = {},
   requirements,
+  learningHints,
   writeGuard,
 }) {
   const store = openKnowledgeStore({
@@ -28,6 +29,8 @@ export function createInformationAgent({
     writeGuard,
   });
   const scopedFacts = (entity) => store.listFacts(entity).filter((fact) => !fact.stale);
+  const requirementsFor = (entity) =>
+    typeof requirements === 'function' ? requirements(entity) : requirements;
   const learningContext = (entity) =>
     buildLearningContext({
       entity,
@@ -46,13 +49,15 @@ export function createInformationAgent({
     let parsed = !reparse && store.latestParse(source_id, revision);
     const transcribe = provider?.transcribe ?? parserOptions.transcribe;
     const describeImage = provider?.describeImage ?? parserOptions.describeImage;
+    const describePage = provider?.describePage ?? parserOptions.describePage ?? describeImage;
     // Retry missing remote processors when configured, retaining ready parses.
     // Local OCR/language changes still use the explicit reparse option.
     const processorAvailable =
       ['partial', 'needs_processor'].includes(parsed?.status) &&
       ((parsed.missing_processors?.includes('transcription') && typeof transcribe === 'function') ||
         (parsed.missing_processors?.includes('image_vision') &&
-          typeof describeImage === 'function'));
+          typeof describeImage === 'function') ||
+        (parsed.missing_processors?.includes('page_vision') && typeof describePage === 'function'));
     if (!parsed || parsed.status === 'failed' || processorAvailable) {
       let result;
       try {
@@ -60,6 +65,7 @@ export function createInformationAgent({
           ...parserOptions,
           transcribe,
           describeImage,
+          describePage,
         });
       } catch (error) {
         result = {
@@ -87,25 +93,71 @@ export function createInformationAgent({
     return { source: current, parsed };
   }
 
-  async function analyzeSource({ source_id, revision, entity: inputEntity, reparse = false }) {
+  async function analyzeSource({
+    source_id,
+    revision,
+    entity: inputEntity,
+    reparse = false,
+    segment_ids,
+    question_context,
+  }) {
     const entity = normalizeEntity(inputEntity);
     const { source, parsed } = await parseSourceOnly({ source_id, revision, entity, reparse });
     // A parser/provider may await while another process revokes or supersedes its input.
     store.assertWrite();
     store.assertCurrent(source_id, revision, source.generation);
+    const previous = store.getAnalysis(source_id, revision, entity);
+    const scope = segment_ids ?? previous?.segment_scope ?? null;
+    if (
+      scope !== null &&
+      (!Array.isArray(scope) ||
+        !scope.length ||
+        scope.length > 10000 ||
+        scope.some(
+          (id) => typeof id !== 'string' || !parsed.segments.some((row) => row.id === id),
+        ) ||
+        new Set(scope).size !== scope.length)
+    )
+      throw new KnowledgeError('INVALID_SEGMENT_SCOPE', 'Select existing, unique source segments');
+    if (
+      previous &&
+      stableId([...(scope ?? [])].sort()) !== stableId([...(previous.segment_scope ?? [])].sort())
+    )
+      throw new KnowledgeError(
+        'SEGMENT_SCOPE_LOCKED',
+        'A learned source scope is immutable; retire it and upload a new source to change its scope',
+      );
+    const selectedParse = scope
+      ? { ...parsed, segments: parsed.segments.filter((row) => scope.includes(row.id)) }
+      : parsed;
+    // A different first analysis can finish while this provider call awaits.
+    // Recheck the durable scope inside every commit, including failure commits.
+    const assertScope = () => {
+      const current = store.getAnalysis(source_id, revision, entity);
+      if (
+        current &&
+        stableId([...(current.segment_scope ?? [])].sort()) !== stableId([...(scope ?? [])].sort())
+      )
+        throw new KnowledgeError(
+          'SEGMENT_SCOPE_LOCKED',
+          'Another analysis committed a different source scope',
+        );
+    };
     const base = {
       parse_id: parsed.id,
       facts: [],
       questions: [],
       warnings: parsed.warnings ?? [],
       missing_processors: parsed.missing_processors ?? [],
+      segment_scope: scope,
     };
-    if (!parsed.segments.length || !provider?.extract) {
-      const status = !parsed.segments.length
+    if (!selectedParse.segments.length || !provider?.extract) {
+      const status = !selectedParse.segments.length
         ? 'needs_material_or_processor'
         : 'needs_semantic_provider';
       store.transaction(() => {
         store.assertCurrent(source_id, revision, source.generation);
+        assertScope();
         store.saveAnalysis(source_id, revision, entity, { ...base, status });
       });
       return {
@@ -120,13 +172,18 @@ export function createInformationAgent({
       const raw = await provider.extract({
         entity,
         source: store.source(source_id, revision),
-        segments: parsed.segments,
-        learning: context,
-        requirements: requirements ?? assessGaps({ entity, facts: [] }).questions,
+        segments: selectedParse.segments,
+        learning: {
+          ...context,
+          registered_context: learningHints?.(entity) ?? {},
+          ...(question_context ? { source_question: question_context } : {}),
+        },
+        requirements: requirementsFor(entity) ?? assessGaps({ entity, facts: [] }).questions,
       });
-      const validated = validateExtraction(raw, { entity, source, parsed });
+      const validated = validateExtraction(raw, { entity, source, parsed: selectedParse });
       const result = store.transaction(() => {
         store.assertCurrent(source_id, revision, source.generation);
+        assertScope();
         const facts = validated.facts.map((fact) => store.saveCandidate(entity, fact));
         const status = parsed.status === 'ready' ? 'analyzed' : 'partially_analyzed';
         store.saveAnalysis(source_id, revision, entity, {
@@ -148,6 +205,7 @@ export function createInformationAgent({
       // Failed work cannot overwrite a newer lifecycle state or a replacement worker's work.
       store.transaction(() => {
         store.assertCurrent(source_id, revision, source.generation);
+        assertScope();
         store.saveAnalysis(source_id, revision, entity, {
           ...base,
           status: 'analysis_failed',
@@ -224,6 +282,7 @@ export function createInformationAgent({
 
   function assessQuestions(inputEntity) {
     const entity = normalizeEntity(inputEntity);
+    const requirements = requirementsFor(entity);
     const key = entityKey(entity);
     const facts = scopedFacts(entity);
     const deferrals = store.deferrals(entity);

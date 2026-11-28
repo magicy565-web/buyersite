@@ -18,6 +18,27 @@ function mentions(text, value) {
 /** Recognition proposes identity only. It cannot confirm knowledge or create entities. */
 export function classifySource({ source, parsed, entities }) {
   const segments = parsed?.segments ?? [];
+  const regions = new Map();
+  for (const segment of segments) {
+    const key =
+      segment.structure?.region_id ??
+      (segment.locator?.page ? `page:${segment.locator.page}` : segment.id);
+    if (!regions.has(key))
+      regions.set(key, {
+        id: key,
+        locator: segment.locator,
+        segment_ids: [],
+        identities: [],
+        preview: '',
+      });
+    const region = regions.get(key);
+    region.segment_ids.push(segment.id);
+    region.preview = `${region.preview}\n${segment.text}`.trim().slice(0, 600);
+    for (const match of segment.text.matchAll(identity)) {
+      const value = match[2].trim();
+      if (!region.identities.includes(value)) region.identities.push(value);
+    }
+  }
   const cues = [];
   for (const segment of segments) {
     for (const match of segment.text.matchAll(identity)) {
@@ -96,6 +117,7 @@ export function classifySource({ source, parsed, entities }) {
             : '身份线索不足，请选择企业或产品；识别结果不会自动创建知识。',
     candidates,
     suggested_entities: suggestedEntities,
+    regions: [...regions.values()].slice(0, 200),
     entity: automatic ? candidates[0].entity : null,
   };
 }

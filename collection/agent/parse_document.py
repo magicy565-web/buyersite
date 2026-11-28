@@ -6,6 +6,7 @@ evaluates spreadsheet formulas, downloads models, or follows document links.
 """
 
 import argparse
+import base64
 import importlib
 import io
 import json
@@ -22,6 +23,9 @@ import zipfile
 MAX_INPUT_BYTES = 25 * 1024 * 1024
 MAX_TEXT_CHARACTERS = 250_000
 MAX_PDF_PAGES = 80
+MAX_PAGE_STRUCTURE_BLOCKS = 128
+MAX_PAGE_RENDER_EDGE = 1600
+MAX_PAGE_RENDER_BYTES = 2 * 1024 * 1024
 # Leave time for the final OCR call and serialization before the outer watchdog.
 PDF_OCR_START_BUDGET_SECONDS = 115
 MAX_PDF_OCR_PIXELS = 350_000_000
@@ -77,7 +81,7 @@ class Extractor:
             self.missing(processor, f"Install the Python dependency for {processor} from collection/agent/requirements.txt.")
             return None
 
-    def add(self, segment_id, text, locator, method):
+    def add(self, segment_id, text, locator, method, structure=None):
         if not text or not text.strip():
             return
         self.characters += len(text)
@@ -85,9 +89,12 @@ class Extractor:
             raise ParseFailure("TEXT_LIMIT", f"Extracted text exceeds {MAX_TEXT_CHARACTERS} characters; split the source. No truncated result was accepted.")
         if len(self.result["segments"]) >= MAX_SEGMENTS:
             raise ParseFailure("SEGMENT_LIMIT", f"Source exceeds {MAX_SEGMENTS} text segments; split the source.")
-        self.result["segments"].append({
+        segment = {
             "id": segment_id, "text": text, "locator": locator, "method": method,
-        })
+        }
+        if structure is not None:
+            segment["structure"] = structure
+        self.result["segments"].append(segment)
 
     def finish(self):
         if not self.result["segments"]:
@@ -235,6 +242,7 @@ def parse_pdf(data, extractor):
         if document.page_count > MAX_PDF_PAGES:
             raise ParseFailure("PDF_PAGE_LIMIT", f"PDF has {document.page_count} pages; the limit is {MAX_PDF_PAGES}. Split it before import.")
         image_module = None
+        extractor.result["pages"] = []
         ocr_deadline = time.monotonic() + PDF_OCR_START_BUDGET_SECONDS
         ocr_pixels = 0
         for page_number, page in enumerate(document, start=1):
@@ -244,12 +252,49 @@ def parse_pdf(data, extractor):
             except Exception as error:
                 extractor.warn("PDF_PAGE_FAILED", f"Page {page_number}: embedded text extraction failed ({type(error).__name__}).", incomplete=True)
                 text = ""
+            structure = {
+                "kind": "page", "region_id": f"page:{page_number}", "page": page_number,
+                "width_points": round(page.rect.width, 2), "height_points": round(page.rect.height, 2),
+                "text_blocks": [],
+            }
+            try:
+                blocks = page.get_text("blocks", sort=True)
+                for block in blocks[:MAX_PAGE_STRUCTURE_BLOCKS]:
+                    if len(block) >= 7 and block[6] == 0 and block[4].strip():
+                        structure["text_blocks"].append({
+                            "bbox": [round(value, 2) for value in block[:4]], "text": block[4],
+                        })
+                if len(blocks) > MAX_PAGE_STRUCTURE_BLOCKS:
+                    extractor.warn("PAGE_STRUCTURE_LIMIT", f"Page {page_number}: only the first {MAX_PAGE_STRUCTURE_BLOCKS} layout blocks were retained; the full extracted page text is still present.")
+                images = page.get_image_info()
+                drawings = page.get_cdrawings()
+                has_images = bool(images)
+                has_drawings = bool(drawings)
+                structure["image_regions"] = [{"bbox": [round(value, 2) for value in image["bbox"]]}
+                                              for image in images[:MAX_PAGE_STRUCTURE_BLOCKS]]
+                structure["drawing_regions"] = [{"bbox": [round(value, 2) for value in drawing["rect"]]}
+                                                for drawing in drawings[:MAX_PAGE_STRUCTURE_BLOCKS] if "rect" in drawing]
+                if len(images) > MAX_PAGE_STRUCTURE_BLOCKS or len(drawings) > MAX_PAGE_STRUCTURE_BLOCKS:
+                    extractor.warn("PAGE_STRUCTURE_LIMIT", f"Page {page_number}: visual layout bounds were limited to {MAX_PAGE_STRUCTURE_BLOCKS} regions; full-page visual rendering remains available.")
+            except Exception:
+                has_images = True
+                has_drawings = False
+                extractor.warn("PDF_LAYOUT_UNAVAILABLE", f"Page {page_number}: layout inspection was incomplete; review the original page.", incomplete=True)
+            page_info = {
+                "page": page_number, "region_id": f"page:{page_number}", "text_segment_ids": [],
+                "has_embedded_text": bool(text.strip()), "has_images": has_images,
+                "has_vector_graphics": has_drawings,
+                "needs_visual_review": has_images or has_drawings or not text.strip(),
+                "visual_status": "not_requested",
+            }
+            extractor.result["pages"].append(page_info)
             if text.strip():
-                extractor.add(f"p{page_number}", text, locator, "embedded-text")
+                extractor.add(f"p{page_number}", text, locator, "embedded-text", structure)
+                page_info["text_segment_ids"].append(f"p{page_number}")
                 # An embedded text layer does not prove captions inside a raster
                 # picture were read. Surface this limitation instead of claiming
                 # the full visual page has been understood.
-                if page.get_images():
+                if has_images:
                     extractor.warn("PDF_IMAGES_NOT_OCRD", f"Page {page_number}: embedded text was read; text inside separate images and visual meaning were not analyzed.", incomplete=True)
                 continue
             if not extractor.check_ocr():
@@ -279,8 +324,42 @@ def parse_pdf(data, extractor):
                 extractor.warn("PDF_RENDER_FAILED", f"Page {page_number}: rendering failed ({type(error).__name__}).", incomplete=True)
                 continue
             if text:
-                extractor.add(f"p{page_number}", text, locator, "ocr")
+                extractor.add(f"p{page_number}", text, locator, "ocr", structure)
+                if text.strip():
+                    page_info["text_segment_ids"].append(f"p{page_number}")
                 extractor.warn("OCR_UNVERIFIED", f"Page {page_number}: OCR output needs source verification for names, numbers, and tables.")
+
+
+def render_pdf_page(data, extractor, page_number):
+    """Return one bounded PNG; callers never persist its base64 in parsed evidence."""
+    fitz = extractor.dependency("fitz", "pymupdf")
+    if fitz is None:
+        return
+    try:
+        document = fitz.open(stream=data, filetype="pdf")
+    except Exception as error:
+        raise ParseFailure("INVALID_PDF", "The PDF cannot be opened.") from error
+    with document:
+        if document.needs_pass:
+            raise ParseFailure("ENCRYPTED_DOCUMENT", "The PDF requires an unencrypted copy.")
+        if document.page_count > MAX_PDF_PAGES or not 1 <= page_number <= document.page_count:
+            raise ParseFailure("PDF_PAGE_LIMIT", "The requested PDF page is outside the bounded document range.")
+        page = document[page_number - 1]
+        edge = max(page.rect.width, page.rect.height)
+        if edge <= 0:
+            raise ParseFailure("INVALID_PDF_PAGE", "The PDF page has no renderable dimensions.")
+        scale = min(150 / 72, MAX_PAGE_RENDER_EDGE / edge)
+        for _ in range(4):
+            bitmap = page.get_pixmap(matrix=fitz.Matrix(scale, scale), colorspace=fitz.csRGB, alpha=False)
+            data_png = bitmap.tobytes("png")
+            if len(data_png) <= MAX_PAGE_RENDER_BYTES:
+                extractor.result["render"] = {
+                    "page": page_number, "media_type": "image/png", "width": bitmap.width,
+                    "height": bitmap.height, "base64": base64.b64encode(data_png).decode("ascii"),
+                }
+                return
+            scale *= 0.7
+        raise ParseFailure("PDF_RENDER_LIMIT", "The rendered PDF page exceeds its image byte limit.")
 
 
 def parse_docx(data, extractor):
@@ -301,12 +380,15 @@ def parse_docx(data, extractor):
     for block in document.element.body:
         if block.tag == namespace + "p":
             paragraph += 1
-            value = docx.text.paragraph.Paragraph(block, document).text
+            paragraph_object = docx.text.paragraph.Paragraph(block, document)
+            value = paragraph_object.text
             count = max(1, len(value.splitlines()))
             extractor.add(
                 f"paragraph{paragraph}", value,
                 {"kind": "lines", "start_line": line, "end_line": line + count - 1, "paragraph": paragraph},
                 "embedded-text",
+                {"kind": "paragraph", "region_id": f"paragraph:{paragraph}", "paragraph": paragraph,
+                 "style": paragraph_object.style.name if paragraph_object.style else None},
             )
             line += count
         elif block.tag == namespace + "tbl":
@@ -315,10 +397,12 @@ def parse_docx(data, extractor):
             for row_number, row in enumerate(table_object.rows, start=1):
                 # Merged cells can repeat the same underlying XML object.
                 cells = []
+                structured_cells = []
                 seen = set()
-                for cell in row.cells:
+                for column_number, cell in enumerate(row.cells, start=1):
                     if cell._tc not in seen:
                         cells.append(cell.text.replace("\n", " / "))
+                        structured_cells.append({"column": column_number, "text": cell.text.replace("\n", " / ")})
                         seen.add(cell._tc)
                     if cell.tables:
                         extractor.warn("DOCX_NESTED_TABLE", f"Table {table}, row {row_number}: a nested table was not flattened; supply it as a spreadsheet or text.", incomplete=True)
@@ -326,6 +410,8 @@ def parse_docx(data, extractor):
                     f"table{table}-r{row_number}", "\t".join(cells),
                     {"kind": "lines", "start_line": line, "end_line": line, "table": table, "row": row_number},
                     "embedded-text",
+                    {"kind": "table", "region_id": f"table:{table}", "table": table,
+                     "row": row_number, "cells": structured_cells},
                 )
                 line += 1
         elif isinstance(block.tag, str) and block.tag != namespace + "sectPr":
@@ -386,6 +472,7 @@ def parse_xlsx(data, extractor):
                 if cells > MAX_CELLS or row_number > MAX_ROWS:
                     raise ParseFailure("CELL_LIMIT", f"Workbook exceeds {MAX_CELLS} cells or {MAX_ROWS} rows per sheet.")
                 parts = []
+                structured_cells = []
                 for column_index, cell in enumerate(row):
                     if cell.value is None:
                         continue
@@ -399,11 +486,15 @@ def parse_xlsx(data, extractor):
                             value = "[cached formula result=" + cell_text(cached_value) + "; formula=" + str(value) + "]"
                             extractor.warn("FORMULA_CACHE_UNVERIFIED", f"{sheet.title}!{cell.coordinate}: the saved formula result was used without recalculation; it may be stale.", incomplete=True)
                     parts.append(f"{cell.coordinate}: {cell_text(value)}")
+                    structured_cells.append({"cell": cell.coordinate, "text": cell_text(value),
+                                             "is_formula": cell.data_type == "f"})
                 if parts:
                     extractor.add(
                         f"s{sheet_number}-r{row_number}", "\t".join(parts),
                         {"kind": "sheet", "sheet": sheet.title, "start_line": row_number, "end_line": row_number},
                         "embedded-text",
+                        {"kind": "sheet", "region_id": f"sheet:{sheet_number}", "sheet": sheet.title,
+                         "row": row_number, "cells": structured_cells},
                     )
             if sheet.sheet_state != "visible":
                 extractor.warn("HIDDEN_SHEET_INCLUDED", f"Hidden sheet '{sheet.title}' was included with its original sheet name.")
@@ -425,6 +516,10 @@ def parse_image(data, extractor):
         with warnings.catch_warnings():
             warnings.simplefilter("error", image_module.DecompressionBombWarning)
             with image_module.open(io.BytesIO(data)) as source:
+                media_types = {"PNG": "image/png", "JPEG": "image/jpeg", "WEBP": "image/webp",
+                               "GIF": "image/gif", "TIFF": "image/tiff", "BMP": "image/bmp"}
+                if source.format in media_types:
+                    extractor.result["media_type"] = media_types[source.format]
                 frames = getattr(source, "n_frames", 1)
                 if frames > MAX_IMAGE_FRAMES:
                     raise ParseFailure("IMAGE_FRAME_LIMIT", f"Image exceeds {MAX_IMAGE_FRAMES} frames; supply separate still images.")
@@ -459,17 +554,52 @@ def parse_image(data, extractor):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--format", choices=["pdf", "docx", "xlsx", "image"], required=True)
+    parser.add_argument("--format", choices=["pdf", "pdf-page", "docx", "xlsx", "image", "diagnostics"], required=True)
     parser.add_argument("--ocr-language", default="eng")
+    parser.add_argument("--page", type=int, default=1)
     arguments = parser.parse_args()
+    if arguments.format == "diagnostics":
+        return processor_diagnostics(arguments.ocr_language)
     data = sys.stdin.buffer.read(MAX_INPUT_BYTES + 1)
     if not data:
         raise ParseFailure("EMPTY_ASSET", "The source file is empty.")
     if len(data) > MAX_INPUT_BYTES:
         raise ParseFailure("INPUT_TOO_LARGE", f"Input exceeds {MAX_INPUT_BYTES} bytes.")
     extractor = Extractor(arguments.ocr_language)
+    if arguments.format == "pdf-page":
+        render_pdf_page(data, extractor, arguments.page)
+        return extractor.result
     {"pdf": parse_pdf, "docx": parse_docx, "xlsx": parse_xlsx, "image": parse_image}[arguments.format](data, extractor)
     return extractor.finish()
+
+
+def processor_diagnostics(language):
+    """Inspect installed dependencies; imports do not certify document accuracy."""
+    checks = []
+    for module, capability in [("fitz", "pdf"), ("docx", "docx"), ("openpyxl", "xlsx"), ("PIL.Image", "image")]:
+        try:
+            importlib.import_module(module)
+            checks.append({"capability": capability, "configured": True, "reachable": True,
+                           "capability_verified": False, "verification": "dependency_import"})
+        except ImportError:
+            checks.append({"capability": capability, "configured": False, "reachable": False,
+                           "capability_verified": False, "verification": "not_installed"})
+    executable = shutil.which("tesseract")
+    installed = []
+    reachable = False
+    if executable:
+        try:
+            output, _, code = bounded_process([executable, "--list-langs"], timeout=5, output_limit=64 * 1024)
+            reachable = code == 0
+            if reachable:
+                installed = sorted(set(output.decode("utf-8", errors="replace").splitlines()[1:]))[:100]
+        except ParseFailure:
+            pass
+    missing_languages = [part for part in language.split("+") if part not in installed]
+    checks.append({"capability": "ocr", "configured": bool(executable) and not missing_languages,
+                   "reachable": reachable, "capability_verified": False, "verification": "language_inventory" if reachable else "unavailable",
+                   "requested_languages": language.split("+"), "installed_languages": installed, "missing_languages": missing_languages})
+    return {"checks": checks}
 
 
 if __name__ == "__main__":

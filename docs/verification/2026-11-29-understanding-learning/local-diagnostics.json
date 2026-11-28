@@ -1,0 +1,91 @@
+{
+  "checked_at": "2026-11-28T18:58:30.895Z",
+  "processors": [
+    {
+      "capability": "python",
+      "configured": true,
+      "reachable": true,
+      "capability_verified": true,
+      "verification": "local_process_probe",
+      "verification_scope": "The bundled diagnostic worker executed successfully."
+    },
+    {
+      "capability": "pdf",
+      "configured": true,
+      "reachable": true,
+      "capability_verified": false,
+      "verification": "dependency_import",
+      "verification_scope": "The parser dependency imported successfully when reachable; document extraction was not tested."
+    },
+    {
+      "capability": "docx",
+      "configured": true,
+      "reachable": true,
+      "capability_verified": false,
+      "verification": "dependency_import",
+      "verification_scope": "The parser dependency imported successfully when reachable; document extraction was not tested."
+    },
+    {
+      "capability": "xlsx",
+      "configured": true,
+      "reachable": true,
+      "capability_verified": false,
+      "verification": "dependency_import",
+      "verification_scope": "The parser dependency imported successfully when reachable; document extraction was not tested."
+    },
+    {
+      "capability": "image",
+      "configured": true,
+      "reachable": true,
+      "capability_verified": false,
+      "verification": "dependency_import",
+      "verification_scope": "The parser dependency imported successfully when reachable; document extraction was not tested."
+    },
+    {
+      "capability": "ocr",
+      "configured": false,
+      "reachable": true,
+      "capability_verified": false,
+      "verification": "language_inventory",
+      "requested_languages": ["chi_sim", "eng"],
+      "installed_languages": ["eng", "osd"],
+      "missing_languages": ["chi_sim"],
+      "verification_scope": "Installed OCR languages were queried; recognition accuracy was not tested."
+    },
+    {
+      "capability": "extraction",
+      "configured": false,
+      "reachable": null,
+      "capability_verified": false,
+      "verification": "not_configured"
+    },
+    {
+      "capability": "vision",
+      "configured": false,
+      "reachable": null,
+      "capability_verified": false,
+      "verification": "not_configured"
+    },
+    {
+      "capability": "transcription",
+      "configured": false,
+      "reachable": null,
+      "capability_verified": false,
+      "verification": "not_configured"
+    },
+    {
+      "capability": "library",
+      "configured": false,
+      "reachable": null,
+      "capability_verified": false,
+      "verification": "not_configured"
+    }
+  ],
+  "metrics": null,
+  "limitations": [
+    "Configured, reachable and capability_verified are separate observations; not_checked is not a failed capability test.",
+    "Dependency imports and model metadata do not certify content extraction accuracy.",
+    "Synthetic modality probes do not certify customer-document quality, speaker identification, or diagram interpretation.",
+    "Costs are estimates only when the host supplies rates and the provider returns compatible usage."
+  ]
+}
