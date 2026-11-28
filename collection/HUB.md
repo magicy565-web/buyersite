@@ -64,3 +64,54 @@ Restore verifies manifest and integrity, refuses existing database and WAL/SHM/j
 Run `node --test collection/hub/hub.test.mjs collection/hub/core-integration.test.mjs` for the complete hub suite. On 2026-11-29, **25 tests passed under Node 24.22.3**, with no failures or skips: 23 hub tests and 2 actual core integration tests. The hub tests exercise real Node streams, bounded framing, SQLite persistence, WAL snapshot/restore, request isolation, budget reservation, enqueue/receipt interruption, source-version fencing, planning progress and mock embedding transport. The integration tests instantiate the actual knowledge unit, worker, job store and graph, verify candidate/confirmed separation, read through the host MCP CLI, trace company -> product -> material with full qualifiers, restore the database and withdraw source evidence. All fixtures are synthetic; providers and embeddings are test doubles, so these results do not establish real-model accuracy or production connectivity.
 
 The full collection regression, document acceptance and repository checks are recorded separately in the verification notes for this increment. Docker remains unavailable in this environment; container build/run and deployment-host recovery are outstanding. Remote CI and the public release review gate are separate from these local test results. No merge or deployment is implied.
+
+## UGC video tools
+
+Enable these tools for a trusted requester or operator MCP session with
+`KI_HUB_ALLOW_UGC_VIDEO=yes`, `KI_HUB_MUSE2API_URL` (the provider origin, for
+example `http://127.0.0.1:18610` on the same host), and
+`KI_HUB_MUSE2API_KEY` in the server environment. The MCP process and the
+consumer of returned media links need network access to that origin.
+
+1. Call `draft_ugc_video` with a registered `product:<id>` and an HTTPS
+   product image URL accessible to Muse2API. The draft includes a storyboard,
+   an editable prompt, confirmed evidence, and separate voiceover and subtitle
+   suggestions for postproduction.
+2. After reviewing the prompt and image, call `generate_ugc_video` with the
+   draft ID, `approved: true`, and an optional edited prompt. The image and
+   approved prompt are sent to Muse2API for generation.
+3. Call `get_ugc_video_status` with the draft ID until the task finishes.
+   Successful tasks include an MP4 URL. If submission is pending or unknown,
+   check the Muse2API queue before creating a replacement draft to avoid
+   spending video quota twice.
+
+Drafts and upstream task mappings persist in the hub database and are scoped
+to the host-provided tenant and actor.
+
+### Multiple video APIs
+
+Configure multiple Muse2API-compatible endpoints with
+`KI_HUB_MUSE2API_PROVIDERS`. Each entry points to a secret environment
+variable in the MCP process. Example:
+
+```sh
+export KI_HUB_ALLOW_UGC_VIDEO=yes
+export KI_HUB_MUSE2API_PROVIDERS='[
+  {"id":"primary","url":"http://127.0.0.1:18610","key_env":"KI_HUB_MUSE2API_KEY_PRIMARY"},
+  {"id":"second","url":"https://video.example.com","key_env":"KI_HUB_MUSE2API_KEY_SECOND"}
+]'
+export KI_HUB_MUSE2API_DEFAULT_PROVIDER=primary
+```
+
+Set the two key variables through your deployment's secret configuration.
+Drafts list the available provider IDs and the default. Pass `provider_id`
+when generating to select a specific API, or omit it to use the default
+(the first entry when no default is configured). Submitted tasks retain the
+provider ID and origin. Keep old provider IDs and origins configured while
+their tasks are still needed. Keys can rotate independently. Requests with
+uncertain submission outcomes are never sent to another provider automatically.
+
+The single-endpoint settings still work. For tasks created before provider
+routing was added, set `KI_HUB_MUSE2API_LEGACY_PROVIDER` to the ID representing
+their original endpoint when migrating to a pool. Its implicit value is
+`default`, the ID used by the single-endpoint settings.
