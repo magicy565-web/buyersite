@@ -1,0 +1,11 @@
+**/.env
+**/.env.*
+**/node_modules
+**/__pycache__
+**/*.sqlite*
+**/*.db*
+**/*.pem
+**/*tokens*.json
+**/private/**
+**/backups/**
+**/.git

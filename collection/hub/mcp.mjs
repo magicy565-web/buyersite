@@ -1,0 +1,60 @@
+// MCP stdio transport; protocol messages only on stdout. Host owns identity and role.
+const entity = { type: 'string', pattern: '^(company|product):.+' };
+const entities = { type: 'array', items: entity, minItems: 1, maxItems: 100 };
+const search = { query: { type: 'string', minLength: 1, maxLength: 500 }, entities, limit: { type: 'integer', minimum: 1, maximum: 30 } };
+const schema = (properties, required = []) => ({ type: 'object', properties, required, additionalProperties: false });
+export function createMcpDispatcher({ hub, operations, allowRequests = false }) {
+  const tools = [
+    ['knowledge_search', 'Retrieve current confirmed facts with evidence; reports bounded scope.', schema(search, ['query']), hub.search],
+    ['knowledge_ask', 'Extractive evidence answer; no generated facts or unsupported yes/no conclusion.', schema(search, ['query']), hub.ask],
+    ['knowledge_profile', 'Current confirmed enterprise or product profile with relationships and gaps.', schema({ entity }, ['entity']), hub.profile],
+    ['knowledge_trace', 'Trace two explicit confirmed directed relationships without asserting transitive facts.', schema({ from: entity, via: entity, to: entity }, ['from','via','to']), hub.trace],
+    ['knowledge_compare', 'Compare exact field statements across explicit entities, preserving qualifications.', schema({ entities, field: { type: 'string', maxLength: 200 } }, ['entities','field']), hub.compare],
+  ];
+  if (allowRequests) tools.push(
+    ['learning_request', 'Submit a bounded learning need; never directly authorize a model action.', schema({ request_id: { type: 'string' }, entity, field: { type: 'string' }, question: { type: 'string' }, priority: { type: 'integer', minimum: 1, maximum: 10 } }, ['request_id','entity','field','question']), operations.request],
+    ['learning_status', 'Read only a demand created by this host actor.', schema({ id: { type: 'string' } }, ['id']), operations.status],
+    ['learning_list', 'List recent demands owned by this host actor.', schema({}), operations.list],
+  );
+  const definitions = tools.map(([name, description, inputSchema]) => ({ name, description, inputSchema }));
+  const handlers = new Map(tools.map(([name, , , fn]) => [name, fn]));
+  let negotiated = false, initialized = false;
+  const supported = ['2025-06-18', '2025-03-26', '2024-11-05'];
+  return async (message) => {
+    const id = message?.id ?? null;
+    const response = (result) => ({ jsonrpc: '2.0', id, result });
+    const error = (code, message) => ({ jsonrpc: '2.0', id, error: { code, message } });
+    if (!message || Array.isArray(message) || message.jsonrpc !== '2.0' || typeof message.method !== 'string' || (id !== null && typeof id !== 'number' && typeof id !== 'string')) return error(-32600, 'Invalid Request');
+    const notification = !Object.hasOwn(message, 'id');
+    if (notification) { if (message.method === 'notifications/initialized' && negotiated) initialized = true; return null; }
+    if (message.method === 'initialize') {
+      if (negotiated || typeof message.params?.protocolVersion !== 'string') return error(-32602, 'Invalid initialize request');
+      negotiated = true;
+      return response({ protocolVersion: supported.includes(message.params.protocolVersion) ? message.params.protocolVersion : supported[0], capabilities: { tools: {} }, serverInfo: { name: 'buyersite-knowledge-hub', version: '0.5.0' } });
+    }
+    if (message.method === 'ping') return response({});
+    if (!initialized) return error(-32002, 'Server not initialized');
+    if (message.method === 'tools/list') return response({ tools: definitions });
+    if (message.method !== 'tools/call') return error(-32601, 'Method not found');
+    const definition = definitions.find((d) => d.name === message.params?.name);
+    const args = message.params?.arguments ?? {};
+    if (!definition || !args || typeof args !== 'object' || Array.isArray(args) || Object.keys(args).some((k) => !Object.hasOwn(definition.inputSchema.properties, k)) || definition.inputSchema.required.some((k) => !Object.hasOwn(args, k))) return error(-32602, 'Invalid tool or arguments');
+    try {
+      const result = await handlers.get(definition.name)(args);
+      return response({ content: [{ type: 'text', text: JSON.stringify(result) }] });
+    } catch (e) {
+      const code = typeof e?.code === 'string' && /^[A-Z][A-Z0-9_]{0,79}$/.test(e.code) ? e.code : 'TOOL_FAILED';
+      return response({ isError: true, content: [{ type: 'text', text: code }] });
+    }
+  };
+}
+export async function runStdio(dispatch, input = process.stdin, output = process.stdout) {
+  const { createInterface } = await import('node:readline');
+  const lines = createInterface({ input, crlfDelay: Infinity });
+  for await (const line of lines) {
+    let response;
+    if (Buffer.byteLength(line) > 256 * 1024) response = { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Request too large' } };
+    else { try { response = await dispatch(JSON.parse(line)); } catch { response = { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }; } }
+    if (response && !output.write(JSON.stringify(response) + '\n')) await new Promise((resolve) => output.once('drain', resolve));
+  }
+}

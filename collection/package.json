@@ -1,6 +1,6 @@
 {
   "name": "@buyersite/knowledge-unit",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "type": "module",
   "description": "Independent enterprise knowledge collection, learning, and review unit",
@@ -13,13 +13,18 @@
     "./server": "./unit/server.mjs",
     "./client": "./unit/client.mjs",
     "./evaluation": "./unit/evaluation.mjs",
-    "./taxonomy": "./unit/taxonomy.mjs"
+    "./taxonomy": "./unit/taxonomy.mjs",
+    "./hub": "./hub/knowledge.mjs",
+    "./hub-operations": "./hub/operations.mjs"
   },
   "scripts": {
     "start": "node unit/cli.mjs start",
     "serve": "node unit/cli.mjs serve",
     "worker": "node unit/cli.mjs worker",
-    "test": "node --test agent/*.test.mjs unit/*.test.mjs",
-    "evaluate": "node unit/evaluate-cli.mjs"
+    "test": "node --test agent/*.test.mjs unit/*.test.mjs hub/*.test.mjs",
+    "evaluate": "node unit/evaluate-cli.mjs",
+    "test:hub": "node --test hub/hub.test.mjs",
+    "test:hub:integration": "node --test hub/core-integration.test.mjs",
+    "hub": "node hub/cli.mjs mcp"
   }
 }

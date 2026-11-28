@@ -1,0 +1,62 @@
+# Knowledge hub increment (P6-P8)
+
+The independent package remains host-application-free. This increment adds `hub/`, a local companion process opening the same private SQLite database via the existing `createKnowledgeUnit` and `openJobStore`. It does not start a public server or change site publication. Version 0.5.0 is a review candidate, not a production release.
+
+## Knowledge reads (P6)
+
+- `knowledge_search`: bounded Chinese/English lexical/concept ranking, optional hybrid vector similarity. It uses the **live confirmed-only consumer export**, not a cached copy of evidence. Without embeddings, the response explicitly says `lexical_concepts`; no semantic-model claim. Explicit `entities` are recommended; the default scans at most 20 registered entities and ranks up to 128 facts (64 with embeddings); omitted scope/facts and incomplete entities are reported. This is not a persistent vector index or exhaustive enterprise search.
+- `knowledge_ask`: extractive retrieval-augmented answer with fact IDs, source versions, evidence quotes and locators. No generative answer model or automatic conclusion is used. Search relevance is not entailment; an evidence hit does not establish the premise, and a missing hit does not establish a negative fact.
+- `knowledge_profile`: confirmed company/product facts, completeness, blocked reasons, disputed fields and currently usable relationships; limited to 100 facts and 100 graph entries with explicit truncation.
+- `knowledge_compare`: explicit same-field comparison across entities, preserves statements, conditions, and units. `knowledge_trace`: two explicit directed confirmed graph edges, not a transitive assertion. Unsupported or incomplete evidence is reported. No arbitrary deductive or regulatory inference is claimed.
+- Search rechecks semantic export versions after asynchronous embedding; changed or revoked evidence fails closed. These are point-in-time reads, not an atomic multi-entity read transaction or a permanent revocation guarantee.
+
+For actual embeddings the host must set `KI_HUB_EMBED_MODEL`, `KI_HUB_EMBED_KEY`, and `KI_HUB_ALLOW_EXTERNAL_EMBEDDING=yes` after deciding that the query and confirmed fact text may be sent to OpenAI's fixed HTTPS embeddings endpoint. No original file bytes are sent by this path. Per-request input/response bounds and persistent daily attempt reservations apply. With no configuration, no network call is made. The real model and its accuracy require separate acceptance. No API keys should be committed.
+
+## MCP stdio and learning requests (P6-P7)
+
+Use Node 24 and configure the same `KI_ENTERPRISE_ID` and `KI_DATABASE_PATH` as the knowledge service (see STANDALONE-UNIT.md). Launch as a local MCP subprocess:
+
+```sh
+KI_HUB_ACTOR_ID=sales-agent KI_HUB_ROLE=requester node collection/hub/cli.mjs mcp
+```
+
+Host MCP client configuration: command `node`, args `["/absolute/path/collection/hub/cli.mjs", "mcp"]`, environment from the private deployment. The stdio transport supports initialize, initialized notification, ping, tools/list, and tools/call, with newline-delimited JSON-RPC. It does not provide HTTP/SSE, full protocol coverage or remote authentication. Do not expose its process to untrusted parties; the host must bind each actor/role and restrict filesystem and environment access. The reader role exposes only five read tools; requester/operator additionally exposes three demand tools. There are no administrative MCP tools or direct confirmations.
+
+`learning_request` accepts `request_id`, registered `entity`, exact field key, question and priority 1-10. Requester identity comes from the host, never request data. Idempotency rejects changing an already used request ID; status/list are actor- and tenant-scoped. The text is stored as a request, never an executable command or confirmed fact. An available field means evidence exists for the field, not that the requesting Agent's complete question has been answered.
+
+The operator tick selects pending requests, checks the current confirmed field and reserves at most one `learn` dispatch per entity per UTC day, then submits an idempotent job to the existing worker. Reserved outbox rows recover after enqueue/receipt interruption. Completed, failed and cancelled jobs with unresolved gaps go to `needs_review`; no infinite automatic redispatch. Rechecks mark removed evidence as unresolved. The hub worker is **not** the underlying analysis worker; run the existing `start` or `worker` too. With `KI_HUB_AUTO_PLAN=yes`, each tick also discovers bounded missing-field questions from the existing learning plan (20 entities, 10 questions each, 10 new selections); conflict and source-processing questions still require normal review. There is no autonomous web browsing, external messaging or auto-confirmation.
+
+```sh
+KI_HUB_ROLE=operator KI_HUB_ACTOR_ID=knowledge-planner node collection/hub/cli.mjs tick
+KI_HUB_ROLE=operator KI_HUB_ACTOR_ID=knowledge-planner KI_HUB_AUTO_PLAN=yes node collection/hub/cli.mjs worker
+KI_HUB_ROLE=operator KI_HUB_ACTOR_ID=knowledge-planner node collection/hub/cli.mjs metrics
+```
+
+`KI_HUB_DAILY_LEARN` (default 5, zero pauses new reservations), `KI_HUB_DAILY_EMBED` (default 20, zero disables new embedding attempts), and `KI_HUB_INTERVAL_MS` (default 60000) are host policy; all processes for an enterprise must agree. Metrics report queue status, reserved dispatch/embedding attempt limits, and the existing provider invocation observations (including existing optional cost estimates). These are admission limits, **not hard monetary caps**: one learn job can make several model calls, existing scheduled/manual worker jobs bypass the hub budget, and incomplete provider observations are not a billing ledger. Provider-wide pre-call token/cost enforcement, dashboards and alerts remain future work. The hub currently has no management UI integration.
+
+## Independent Docker deployment (P8)
+
+From `collection/`, set `KI_DEPLOY_ENV` to an absolute private host environment file (enterprise ID, optional model/library configuration), and `KI_DEPLOY_TOKENS` to an absolute private JSON token file readable by container UID 1000 (not in the image). Set `KI_HUB_ACTOR_ID` separately for MCP/worker. Do not commit either secret file. Compose publishes the existing workbench only on host loopback and uses a persistent volume; put it behind a configured HTTPS reverse proxy if remote access is needed. The image includes Node 24, Python parsers, Tesseract English and simplified Chinese language packs. It runs as the non-root `node` user.
+
+```sh
+docker compose up -d --build
+docker compose exec -T -e KI_HUB_ROLE=operator -e KI_HUB_ACTOR_ID=planner knowledge node hub/cli.mjs tick
+docker compose exec -T -e KI_HUB_ROLE=requester -e KI_HUB_ACTOR_ID=sales knowledge node hub/cli.mjs mcp
+```
+
+Run the worker command under a private host process manager or through a separate supervised `docker compose exec` process with operator role. Docker build/run and production dependencies have not been exercised in the current sandbox; verify ownership, health, OCR and end-to-end inference on the deployment host. Do not mount secret files into build context. The existing unit's one-enterprise-per-instance boundary remains in force.
+
+## Backup and restore
+
+Host-only commands (never MCP). Backups contain original material, history and every tenant present in the configured database. Protect them as sensitive enterprise data. `VACUUM INTO` makes a consistent SQLite snapshot including committed WAL state; the backup directory must not exist. The backup includes a SHA-256/size manifest and is checked with SQLite quick_check. The digest detects accidental corruption, not malicious replacement of both data and manifest. Encrypt and store backups in an access-controlled external destination as part of deployment policy.
+
+```sh
+node collection/hub/cli.mjs backup /private/backups/2026-11-29
+node collection/hub/cli.mjs restore /private/backups/2026-11-29 /private/recovery/recovered.sqlite
+```
+
+Restore verifies manifest and integrity, refuses existing database and WAL/SHM/journal sidecars, and writes a new file. Never point a running service at the destination during recovery. Stop the service, inspect the restored tenant, validate data and roles, then explicitly change the configured database path. The snapshot includes learning queues and historical state, so review outstanding jobs before restarting; it does not snapshot model credentials, OS configuration, external library or external provider copies. No production data or restore is performed here. Retention/physical erasure, encrypted offsite rotation and recovery drills remain deployment work.
+
+## Test evidence and limits
+
+Run `npm --prefix collection run test:hub` or `node --test collection/hub/hub.test.mjs`. The 20 tests exercise real Node streams, SQLite persistence, WAL snapshot/restore, request isolation, budget reservation, simulated enqueue/receipt interruption, source-version fencing and mock embedding transport. The test adapter follows the documented P3-P5 consumer export and job interfaces; it is **not** a real end-to-end core/worker integration run. This environment has Node 22.16 with experimental SQLite but no repository checkout/network, Node 24 or Docker. The new modules were tested independently under Node 22.16; full Node 24 regression, real core integration, production credentials/Chinese OCR and container build remain outstanding. The existing public release gate and failed remote runner admission are separate known blockers. No merge or deployment.
