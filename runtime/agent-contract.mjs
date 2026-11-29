@@ -8,7 +8,7 @@ export class ContractError extends Error {}
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
 const DRAFT_STATUSES = ['open', 'confirming', 'confirmed', 'superseded', 'expired'];
-const CASE_STATUSES = ['created', 'quote_requested', 'quote_received', 'no_match'];
+const CASE_STATUSES = ['created', 'under_review', 'sent', 'quote_requested', 'quote_received', 'no_match', 'declined', 'closed'];
 
 function fail() { throw new ContractError('Unsupported agent response'); }
 function object(value) { if (!value || typeof value !== 'object' || Array.isArray(value)) fail(); return value; }
@@ -66,7 +66,7 @@ export function cleanCase(raw) {
     created_at: text(value.created_at, 40),
     product: cleanProduct(value.product),
     fields: cleanFields(value.fields),
-    outreach: 'manual',
+    outreach: member(value.outreach, ['manual', 'email']),
     requests: list(value.requests, 10).map((item) => ({
       id: id(object(item).id), supplier_name: text(item.supplier_name, 200), status: text(item.status, 40), deadline: text(item.deadline, 40),
     })),
