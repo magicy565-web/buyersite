@@ -134,7 +134,7 @@ export default function CaseAgent({ siteSlug, briefs, activePath, currentPath, g
     if (element) element.scrollTop = element.scrollHeight;
   }, [state.items.length, sending, restoring]);
 
-  const waiting = Object.values(state.cases).filter((item) => item.status === 'created' || item.status === 'quote_requested').map((item) => item.id).join(',');
+  const waiting = Object.values(state.cases).filter((item) => ['created', 'under_review', 'sent', 'quote_requested'].includes(item.status)).map((item) => item.id).join(',');
   useEffect(() => {
     if (!waiting) return;
     let running = false;
@@ -234,8 +234,18 @@ export default function CaseAgent({ siteSlug, briefs, activePath, currentPath, g
   const drafts = Object.values(state.drafts);
   const latestCase = Object.values(state.cases).sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
   const hasOpenDraft = drafts.some((item) => item.status === 'open');
+  const caseStatusLabels: Record<AgentCase['status'], string> = {
+    created: copy.statusCreated,
+    under_review: copy.statusUnderReview,
+    sent: copy.statusSent,
+    quote_requested: copy.statusQuoteRequested,
+    quote_received: copy.statusQuoteReceived,
+    no_match: copy.statusNoMatch,
+    declined: copy.statusDeclined,
+    closed: copy.statusClosed,
+  };
   const status = hasOpenDraft ? { label: copy.statusDraft, key: 'draft' }
-    : latestCase ? { label: { created: copy.statusCreated, quote_requested: copy.statusQuoteRequested, quote_received: copy.statusQuoteReceived, no_match: copy.statusNoMatch }[latestCase.status], key: latestCase.status }
+    : latestCase ? { label: caseStatusLabels[latestCase.status], key: latestCase.status }
       : { label: copy.statusNone, key: 'none' };
   const isThisPage = brief ? pathKey(brief.page_path) === pathKey(currentPath) : false;
 
