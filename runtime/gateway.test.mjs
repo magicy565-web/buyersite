@@ -385,6 +385,22 @@ test('agent: a malformed draft from the upstream is refused instead of rendered'
   assert.equal((await response.json()).error.code, 'INVALID_SOURCING_RESPONSE');
 });
 
+test('agent: accepts PostgreSQL case states and preserves email outreach mode', async (t) => {
+  const db = await database(t);
+  for (const status of ['under_review', 'sent', 'declined', 'closed']) {
+    const backendCase = { ...agentCase, status, outreach: 'email', requests: [], quotes: [] };
+    const { fetchFn } = agentUpstream({ [`GET /cases/${caseId}`]: () => Response.json({ case: backendCase }) });
+    const gateway = createGateway(config, { fetchFn });
+    const env = agentEnv(db);
+    const { session_id: session } = await startAgentSession(gateway, env);
+    const response = await gateway.fetch(getRequest(`/api/buyer/agent/cases/${caseId}`, session), env);
+    assert.equal(response.status, 200);
+    const result = (await response.json()).case;
+    assert.equal(result.status, status);
+    assert.equal(result.outreach, 'email');
+  }
+});
+
 test('agent: confirmation forwards only the revision and idempotency key, once per call, and replays as 200', async (t) => {
   const db = await database(t);
   let replay = false;
