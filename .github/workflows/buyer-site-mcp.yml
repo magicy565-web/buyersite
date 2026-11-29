@@ -1,0 +1,38 @@
+name: Buyer Site MCP checks
+
+on:
+  pull_request:
+    paths:
+      - 'buyersite-mcp/**'
+      - '.github/workflows/buyer-site-mcp.yml'
+  push:
+    branches:
+      - 'feat/buyer-site-mcp'
+    paths:
+      - 'buyersite-mcp/**'
+      - '.github/workflows/buyer-site-mcp.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: buyersite-mcp
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24.22.3'
+      - name: Test independent adapters without dependencies
+        run: npm run test:unit
+      - name: Install pinned direct SDK dependencies
+        run: npm install --ignore-scripts --no-audit --no-fund
+      - name: Check adapters and SDK stdio handshake
+        run: npm test
