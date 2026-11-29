@@ -8,6 +8,7 @@
 export default {
   askSourcing: 'Ask a sourcing question',
   prepareEnquiry: 'Prepare an enquiry',
+  sourceThis: 'Help me source this',
   enquiryNav: 'Enquiry',
   sourcingNav: 'Sourcing desk',
   reviewMaterial: 'Review the material',

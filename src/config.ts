@@ -37,7 +37,8 @@ export const site = {
   supplierSlug: edition?.supplierSlug ?? 'burel-factory',
   productName: edition?.productName ?? 'Burel Factory Silver wool fabric',
   sourceWebsite: edition?.sourceWebsite ?? 'https://burelfactory.com/en/products/prata',
-  privatePreview: Boolean(edition) || publication.mode !== 'public',
+  // BUYERSITE_PRIVATE_PREVIEW=1 builds a noindex working preview without the public release gate.
+  privatePreview: Boolean(edition) || publication.mode !== 'public' || process.env.BUYERSITE_PRIVATE_PREVIEW === '1',
   builderMode: Boolean(edition),
   designDirection: edition?.designDirection ?? 'atelier',
   enquiriesEnabled: !edition && publication.enquiriesEnabled,

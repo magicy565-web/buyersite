@@ -322,3 +322,158 @@ test('catalog question reordering does not change the canonical request digest o
   assert.equal((await retry.json()).receipt_id, id);
   assert.deepEqual(JSON.parse(db.sqlite.prepare('SELECT context_json FROM buyer_enquiries').get().context_json).questions, questions);
 });
+
+const draftId = '11111111-1111-4111-8111-111111111111';
+const caseId = '22222222-2222-4222-8222-222222222222';
+const agentDraft = {
+  id: draftId, revision: 1, status: 'open', expires_at: '2026-11-29T12:00:00Z', case_id: null, page_path: '/materials/wool',
+  product: { name: 'Wool fabric', title: 'Wool fabric' }, open_questions: [{ id: 'samples', label: 'Sample availability' }],
+  fields: { quantity: 200, unit: 'm', destination: 'Shanghai', application: 'hotel', sample_request: true },
+  buyer_id: 'site:material-notes:leak',
+};
+const agentCase = {
+  id: caseId, status: 'quote_received', created_at: '2026-11-29T10:00:00Z', outreach: 'manual',
+  product: agentDraft.product, fields: agentDraft.fields, quote_link: 'https://quotes.example/q/secret',
+  requests: [{ id: '33333333-3333-4333-8333-333333333333', supplier_name: 'Synthetic Mill A', status: 'received', deadline: '2026-12-02T10:00:00Z', contact: 'leak@example.test' }],
+  quotes: [{ id: '44444444-4444-4444-8444-444444444444', supplier_name: 'Synthetic Mill A', currency: 'USD', unit_price: '18.50', moq: 100, lead_time_days: 25,
+    trade_term: 'FOB', valid_until: '2099-01-01T00:00:00Z', is_expired: false, payment_terms: null, notes: null, submitted_at: '2026-11-29T11:00:00Z' }],
+};
+const agentEnv = (db) => ({ DB: db.binding, BUYERSITE_SOURCING_URL: 'https://sourcing.example', BUYERSITE_SOURCING_TOKEN: 'test-provider-token-123456' });
+
+function agentUpstream(overrides = {}) {
+  const calls = [];
+  const fetchFn = async (url, options) => {
+    const path = new URL(String(url)).pathname.replace('/v1/public-sites/material-notes', '');
+    calls.push({ path, method: options.method, headers: options.headers, body: options.body ? JSON.parse(options.body) : undefined });
+    const override = overrides[`${options.method} ${path}`] ?? overrides[path];
+    if (override) return override(options);
+    if (path === '/sessions') return Response.json({ session_id: 'provider-session-1234' });
+    if (path === '/chat') return Response.json({ answer: 'I have drafted the request.', draft: agentDraft, capabilities: { model: false, drafts: true, cases: true } });
+    if (path === '/state') return Response.json({ messages: [{ id: 1, role: 'user', kind: 'text', text: 'hi', draft_id: null, case_id: null }], drafts: { [draftId]: agentDraft }, cases: { [caseId]: agentCase } });
+    if (path === `/drafts/${draftId}` && options.method === 'PATCH') return Response.json({ draft: { ...agentDraft, revision: 2 } });
+    if (path === `/drafts/${draftId}/confirm`) return Response.json({ case: agentCase, draft: { ...agentDraft, status: 'confirmed', case_id: caseId }, replay: false });
+    if (path === `/cases/${caseId}`) return Response.json({ case: agentCase });
+    return Response.json({ error: { code: 'NOPE' } }, { status: 404 });
+  };
+  return { calls, fetchFn };
+}
+
+async function startAgentSession(gateway, env) {
+  const reply = await gateway.fetch(request('/api/buyer/assistant', { message: '200 m to Shanghai', page_path: '/materials/wool' }), env);
+  return reply.json();
+}
+
+const withSession = (session, extra = {}) => ({ 'X-Buyer-Session': session, ...extra });
+const getRequest = (path, session) => new Request(origin + path, { headers: withSession(session) });
+
+test('agent: chat returns a rebuilt draft and drops identifiers the browser must never see', async (t) => {
+  const db = await database(t);
+  const { fetchFn } = agentUpstream();
+  const gateway = createGateway(config, { fetchFn });
+  const reply = await startAgentSession(gateway, agentEnv(db));
+  assert.equal(reply.draft.id, draftId);
+  assert.deepEqual(reply.draft.fields, { quantity: 200, unit: 'm', destination: 'Shanghai', application: 'hotel', sample_request: true });
+  assert.equal('buyer_id' in reply.draft, false);
+  assert.deepEqual(reply.capabilities, { model: false, drafts: true, cases: true });
+});
+
+test('agent: a malformed draft from the upstream is refused instead of rendered', async (t) => {
+  const db = await database(t);
+  const { fetchFn } = agentUpstream({ '/chat': () => Response.json({ answer: 'ok', draft: { ...agentDraft, fields: { ...agentDraft.fields, quantity: -5 } } }) });
+  const response = await createGateway(config, { fetchFn }).fetch(request('/api/buyer/assistant', { message: 'x', page_path: '/' }), agentEnv(db));
+  assert.equal(response.status, 502);
+  assert.equal((await response.json()).error.code, 'INVALID_SOURCING_RESPONSE');
+});
+
+test('agent: confirmation forwards only the revision and idempotency key, once per call, and replays as 200', async (t) => {
+  const db = await database(t);
+  let replay = false;
+  const { calls, fetchFn } = agentUpstream({ [`POST /drafts/${draftId}/confirm`]: () => Response.json({ case: agentCase, draft: { ...agentDraft, status: 'confirmed', case_id: caseId }, replay }) });
+  const gateway = createGateway(config, { fetchFn });
+  const env = agentEnv(db);
+  const { session_id: session } = await startAgentSession(gateway, env);
+  const key = crypto.randomUUID();
+  const first = await gateway.fetch(request(`/api/buyer/agent/drafts/${draftId}/confirm`, { revision: 1 }, { key, headers: withSession(session) }), env);
+  assert.equal(first.status, 201);
+  const confirmed = await first.json();
+  assert.equal(confirmed.case.status, 'quote_received');
+  assert.equal(JSON.stringify(confirmed).includes('secret'), false);
+  assert.equal(JSON.stringify(confirmed).includes('leak@example.test'), false);
+  const forwarded = calls.at(-1);
+  assert.deepEqual(forwarded.body, { revision: 1 });
+  assert.equal(forwarded.headers['Idempotency-Key'], key);
+  assert.equal(forwarded.headers['X-Visitor-Session'], 'provider-session-1234');
+  replay = true;
+  const again = await gateway.fetch(request(`/api/buyer/agent/drafts/${draftId}/confirm`, { revision: 1 }, { key, headers: withSession(session) }), env);
+  assert.equal(again.status, 200);
+  assert.equal((await again.json()).replay, true);
+});
+
+test('agent: confirmation and edits reject bad keys, cross-origin calls, unknown fields and missing sessions before the upstream is called', async (t) => {
+  const db = await database(t);
+  const { calls, fetchFn } = agentUpstream();
+  const gateway = createGateway(config, { fetchFn });
+  const env = agentEnv(db);
+  const { session_id: session } = await startAgentSession(gateway, env);
+  const before = calls.length;
+  const confirmPath = `/api/buyer/agent/drafts/${draftId}/confirm`;
+  assert.equal((await gateway.fetch(request(confirmPath, { revision: 1 }, { key: 'not-a-uuid', headers: withSession(session) }), env)).status, 400);
+  assert.equal((await gateway.fetch(request(confirmPath, { revision: 1 }, { headers: withSession(session, { Origin: 'https://other.example' }) }), env)).status, 403);
+  assert.equal((await gateway.fetch(request(confirmPath, { revision: 1, buyer_id: 'someone-else' }, { headers: withSession(session) }), env)).status, 400);
+  assert.equal((await gateway.fetch(request(confirmPath, { revision: 1 }), env)).status, 401);
+  assert.equal((await gateway.fetch(request(confirmPath, { revision: 1 }, { headers: withSession(crypto.randomUUID()) }), env)).status, 401);
+  const editPath = `/api/buyer/agent/drafts/${draftId}`;
+  assert.equal((await gateway.fetch(request(editPath, { revision: 1, fields: { product_id: 'other' } }, { method: 'PATCH', headers: withSession(session) }), env)).status, 400);
+  assert.equal((await gateway.fetch(request(editPath, { revision: 1, fields: { quantity: 0 } }, { method: 'PATCH', headers: withSession(session) }), env)).status, 400);
+  assert.equal(calls.length, before);
+});
+
+test('agent: edits forward whitelisted fields and refusals use our wording, not the upstream message', async (t) => {
+  const db = await database(t);
+  const { calls, fetchFn } = agentUpstream();
+  const gateway = createGateway(config, { fetchFn });
+  const env = agentEnv(db);
+  const { session_id: session } = await startAgentSession(gateway, env);
+  const edited = await gateway.fetch(request(`/api/buyer/agent/drafts/${draftId}`, { revision: 1, fields: { quantity: 250, destination: 'Hangzhou' } }, { method: 'PATCH', headers: withSession(session) }), env);
+  assert.equal(edited.status, 200);
+  assert.equal((await edited.json()).draft.revision, 2);
+  assert.deepEqual(calls.at(-1).body, { revision: 1, fields: { quantity: 250, destination: 'Hangzhou' } });
+  const refusing = agentUpstream({ [`POST /drafts/${draftId}/confirm`]: () => Response.json({ error: { code: 'DRAFT_SUPERSEDED', message: 'internal: row 12 buyer site:x' } }, { status: 409 }) });
+  const other = createGateway(config, { fetchFn: refusing.fetchFn });
+  const { session_id: second } = await startAgentSession(other, env);
+  const refused = await other.fetch(request(`/api/buyer/agent/drafts/${draftId}/confirm`, { revision: 1 }, { headers: withSession(second) }), env);
+  assert.equal(refused.status, 409);
+  const error = (await refused.json()).error;
+  assert.equal(error.code, 'DRAFT_SUPERSEDED');
+  assert.equal(error.message.includes('internal'), false);
+});
+
+test('agent: state and case reads are session bound, rebuilt and report an expired upstream session', async (t) => {
+  const db = await database(t);
+  const { fetchFn } = agentUpstream();
+  const gateway = createGateway(config, { fetchFn });
+  const env = agentEnv(db);
+  const { session_id: session } = await startAgentSession(gateway, env);
+  const state = await (await gateway.fetch(getRequest('/api/buyer/agent/state', session), env)).json();
+  assert.equal(state.messages[0].text, 'hi');
+  assert.equal(state.cases[caseId].quotes[0].unit_price, '18.50');
+  assert.equal(JSON.stringify(state).includes('secret'), false);
+  const single = await gateway.fetch(getRequest(`/api/buyer/agent/cases/${caseId}`, session), env);
+  assert.equal((await single.json()).case.requests[0].supplier_name, 'Synthetic Mill A');
+  assert.equal((await gateway.fetch(new Request(origin + '/api/buyer/agent/state'), env)).status, 401);
+  assert.equal((await gateway.fetch(getRequest('/api/buyer/agent/cases/not-an-id', session), env)).status, 404);
+  const expiring = createGateway(config, { fetchFn: agentUpstream({ '/state': () => Response.json({ error: { code: 'SESSION_EXPIRED' } }, { status: 401 }) }).fetchFn });
+  const { session_id: third } = await startAgentSession(expiring, env);
+  assert.equal((await expiring.fetch(getRequest('/api/buyer/agent/state', third), env)).status, 401);
+});
+
+test('agent: a plain-HTTP upstream is accepted only for loopback with the local preview opt-in', async (t) => {
+  const db = await database(t);
+  const { fetchFn } = agentUpstream();
+  const gateway = createGateway(config, { fetchFn });
+  const local = { DB: db.binding, BUYERSITE_SOURCING_URL: 'http://127.0.0.1:8100', BUYERSITE_SOURCING_TOKEN: 'test-provider-token-123456' };
+  assert.equal((await gateway.fetch(request('/api/buyer/assistant', { message: 'x', page_path: '/' }), local)).status, 503);
+  assert.equal((await gateway.fetch(request('/api/buyer/assistant', { message: 'x', page_path: '/' }), { ...local, BUYERSITE_ALLOW_LOCAL_SOURCING: '1' })).status, 200);
+  const remote = { ...local, BUYERSITE_SOURCING_URL: 'http://sourcing.example', BUYERSITE_ALLOW_LOCAL_SOURCING: '1' };
+  assert.equal((await gateway.fetch(request('/api/buyer/assistant', { message: 'x', page_path: '/' }), remote)).status, 503);
+});

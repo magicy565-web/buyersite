@@ -26,6 +26,7 @@ if(!edition){
     }catch(error){sqlite.exec('ROLLBACK');throw error;}
   }};
 }
+const sourcingEnv=Object.fromEntries(['BUYERSITE_SOURCING_URL','BUYERSITE_SOURCING_TOKEN','BUYERSITE_ALLOW_LOCAL_SOURCING','BUYERSITE_ADMIN_TOKEN'].filter(key=>process.env[key]).map(key=>[key,process.env[key]]));
 const staticRoot=resolve(edition?'dist':'dist/client');
 const MIME={'.html':'text/html; charset=utf-8','.css':'text/css','.js':'text/javascript','.json':'application/json','.png':'image/png','.webp':'image/webp','.jpg':'image/jpeg','.svg':'image/svg+xml','.woff2':'font/woff2','.wasm':'application/wasm','.xml':'application/xml','.txt':'text/plain'};
 const ASSETS={async fetch(request){
@@ -56,7 +57,7 @@ const server=createServer(async(req,res)=>{
     const request=new Request(url,{method:req.method,headers:req.headers,...(!['GET','HEAD'].includes(req.method)?{body:Buffer.concat(body)}:{})});
     const response=edition
       ?(['GET','HEAD'].includes(req.method)?await ASSETS.fetch(request):new Response('Method not allowed',{status:405,headers:{Allow:'GET, HEAD'}}))
-      :await worker.fetch(request,{DB,ASSETS},{waitUntil:p=>p.catch(()=>{})});
+      :await worker.fetch(request,{DB,ASSETS,...sourcingEnv},{waitUntil:p=>p.catch(()=>{})});
     const headers=new Headers(response.headers);
     if(edition){headers.set('X-Robots-Tag','noindex, nofollow, noarchive');headers.set('Cache-Control','private, no-store');}
     res.writeHead(response.status,Object.fromEntries(headers));res.end(req.method==='HEAD'?undefined:Buffer.from(await response.arrayBuffer()));
