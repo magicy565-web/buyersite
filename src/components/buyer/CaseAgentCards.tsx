@@ -112,29 +112,39 @@ export function DraftCard({ draft, busy, error, onConfirm, onSave }: { draft: Ag
   );
 }
 
-const stepsFor = (status: AgentCase['status']) => status === 'quote_received' ? 3 : status === 'quote_requested' ? 2 : 1;
+const stepsFor = (status: AgentCase['status']) => {
+  if (status === 'under_review') return 2;
+  if (status === 'sent' || status === 'quote_requested') return 3;
+  if (status === 'quote_received') return 4;
+  return 1;
+};
 
 export function CaseCard({ item, refreshing }: { item: AgentCase; refreshing: boolean }) {
   const titleId = useId();
   const reached = stepsFor(item.status);
-  const steps = [copy.stepCreated, copy.stepRequested, copy.stepReceived];
+  const steps = [copy.stepCreated, copy.stepReview, copy.stepRequested, copy.stepReceived];
+  const terminal = item.status === 'no_match' || item.status === 'declined' || item.status === 'closed';
   return (
     <section className="ca-card ca-case" aria-labelledby={titleId} data-case-status={item.status}>
       <h3 id={titleId}>{copy.caseTitle} · {item.product.name || item.product.title}</h3>
       <p className="ca-product">{`${item.fields.quantity} ${item.fields.unit}`} · {copy.draftDeliver} {item.fields.destination}</p>
-      <ol className="ca-steps">
+      {!terminal && <ol className="ca-steps">
         {steps.map((label, index) => {
-          const state = index + 1 < reached || (item.status === 'quote_received' && index + 1 === reached) ? 'done' : index + 1 === reached ? 'current' : 'todo';
-          const skipped = item.status === 'no_match' && index > 0;
+          const state = item.status === 'quote_received' || index + 1 < reached ? 'done' : index + 1 === reached ? 'current' : 'todo';
           return (
-            <li key={label} data-state={skipped ? 'todo' : state} aria-current={state === 'current' && !skipped ? 'step' : undefined}>
-              <span className="ca-step-mark" aria-hidden="true">{state === 'done' && !skipped ? <Icon name="check" /> : index + 1}</span>
+            <li key={label} data-state={state} aria-current={state === 'current' ? 'step' : undefined}>
+              <span className="ca-step-mark" aria-hidden="true">{state === 'done' ? <Icon name="check" /> : index + 1}</span>
               <span>{label}</span>
             </li>
           );
         })}
-      </ol>
-      {item.status === 'no_match' && <p className="ca-note">{copy.caseNoMatch}</p>}
+      </ol>}
+      {item.status === 'no_match' && <p className="ca-note">{copy.caseNoMatch}</p>
+      {item.status === 'under_review' && <p className="ca-note">{copy.caseUnderReview}</p>
+      {(item.status === 'sent' || item.status === 'quote_requested') && <p className="ca-note">{copy.caseSent}</p>
+      {item.status === 'declined' && <p className="ca-note">{copy.caseDeclined}</p>
+      {item.status === 'closed' && <p className="ca-note">{copy.caseClosed}</p>
+      {item.status === 'created' && <p className="ca-note">{item.outreach === 'email' ? copy.caseEmail : copy.caseManual}</p>}
       {item.requests.length > 0 && (
         <div className="ca-requests">
           <p className="ca-label">{copy.caseRequests}</p>
@@ -146,7 +156,6 @@ export function CaseCard({ item, refreshing }: { item: AgentCase; refreshing: bo
           </ul>
         </div>
       )}
-      {item.status !== 'quote_received' && item.status !== 'no_match' && <p className="ca-note">{copy.caseManual}</p>}
       {refreshing && <p className="ca-muted" role="status">{copy.caseRefreshing}</p>}
       {item.quotes.length > 0 && (
         <div className="ca-quotes">
