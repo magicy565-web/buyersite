@@ -12,7 +12,7 @@ export type AgentFields = {
 };
 
 export type DraftStatus = 'open' | 'confirming' | 'confirmed' | 'superseded' | 'expired';
-export type CaseStatus = 'created' | 'quote_requested' | 'quote_received' | 'no_match';
+export type CaseStatus = 'created' | 'under_review' | 'sent' | 'quote_requested' | 'quote_received' | 'no_match' | 'declined' | 'closed';
 
 export type AgentDraft = {
   id: string;
@@ -47,7 +47,7 @@ export type AgentCase = {
   created_at: string;
   product: { name: string; title: string };
   fields: AgentFields;
-  outreach: 'manual';
+  outreach: 'manual' | 'email';
   requests: { id: string; supplier_name: string; status: string; deadline: string }[];
   quotes: AgentQuote[];
 };
