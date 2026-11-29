@@ -139,11 +139,11 @@ export function CaseCard({ item, refreshing }: { item: AgentCase; refreshing: bo
           );
         })}
       </ol>}
-      {item.status === 'no_match' && <p className="ca-note">{copy.caseNoMatch}</p>
-      {item.status === 'under_review' && <p className="ca-note">{copy.caseUnderReview}</p>
-      {(item.status === 'sent' || item.status === 'quote_requested') && <p className="ca-note">{copy.caseSent}</p>
-      {item.status === 'declined' && <p className="ca-note">{copy.caseDeclined}</p>
-      {item.status === 'closed' && <p className="ca-note">{copy.caseClosed}</p>
+      {item.status === 'no_match' && <p className="ca-note">{copy.caseNoMatch}</p>}
+      {item.status === 'under_review' && <p className="ca-note">{copy.caseUnderReview}</p>}
+      {(item.status === 'sent' || item.status === 'quote_requested') && <p className="ca-note">{copy.caseSent}</p>}
+      {item.status === 'declined' && <p className="ca-note">{copy.caseDeclined}</p>}
+      {item.status === 'closed' && <p className="ca-note">{copy.caseClosed}</p>}
       {item.status === 'created' && <p className="ca-note">{item.outreach === 'email' ? copy.caseEmail : copy.caseManual}</p>}
       {item.requests.length > 0 && (
         <div className="ca-requests">
