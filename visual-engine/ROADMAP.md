@@ -62,4 +62,19 @@ Buyersite is an Astro Website Builder MCP. The first product investment is a hig
 
 ## Current status
 
-The first Visual Engine slice is on `refactor/visual-engine-first` and Draft PR #31. It currently includes the product README, Design System v1 schema, validator/fingerprint, and tests. The project schema and deterministic page planner extend that foundation. Full product cleanup, model integration, Astro rendering, MCP migration and end-to-end verification remain incomplete.
+The work is on `refactor/visual-engine-first` and Draft PR #31.
+
+Implemented on the branch:
+- Product identity and Buyersite marketing homepage replace the Burel/Material Notes pilot.
+- Buyer magazine routes, buyer data/content, buyer components, buyer runtime, enquiry/event migrations and enterprise Studio-bound builder/worker code have been removed from the active application.
+- Generic Design System and Website Project contracts, normalized design fingerprints, bounded brief handling, art-direction options and deterministic page recipes are present.
+- CSS token emission, trusted component registry and page-plan validation are implemented with tests.
+- A minimal Astro starter and project compiler now generate isolated Astro projects from validated structured data.
+- CI was simplified to Visual Engine, retained media/site-builder tests, Astro check and Astro build.
+
+Still incomplete:
+- Full legacy documentation/evidence cleanup and dependency/lockfile pruning.
+- Local execution of all unit tests and Astro build; GitHub Actions currently reports failure but its job steps/logs are not available from the connector, so the failure cause is unconfirmed.
+- Browser screenshots and visual acceptance of the new homepage and generated starter.
+- Real model provider integration and AI image generation workflow.
+- MCP server migration, private preview orchestration, publishing and rollback.
