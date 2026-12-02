@@ -5,7 +5,7 @@ import project from '../data/site-project.json';
 
 export function getStaticPaths() {
   return project.pages.map((page) => ({
-    params: { slug: page.path === '/' ? undefined : page.path.replace(/^\\/+|\\/+$/g, '') },
+    params: { slug: page.path === '/' ? undefined : page.path.replace(/^\/+|\/+$/g, '') },
     props: { page }
   }));
 }
