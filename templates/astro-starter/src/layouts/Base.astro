@@ -1,0 +1,24 @@
+---
+import '../styles/site.css';
+const { title, description, siteName } = Astro.props;
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content={description} />
+    <meta name="generator" content={Astro.generator} />
+    <title>{title} · {siteName}</title>
+  </head>
+  <body>
+    <header class="site-header">
+      <a class="brand" href="/">{siteName}</a>
+      <nav aria-label="Main navigation">
+        <slot name="navigation" />
+      </nav>
+    </header>
+    <main><slot /></main>
+    <footer class="site-footer"><span>{siteName}</span><span>Designed with Buyersite · Built with Astro</span></footer>
+  </body>
+</html>
