@@ -66,11 +66,13 @@ In **Plugins → MCP servers → Add server**, paste a stdio configuration with 
 }
 ```
 
-1. Call `create_project` with a `projectId`, `name`, `business` and `audience`. Set `siteType` to `luxury`, `saas`, `commerce` or `creative`. You can supply a Design System v1 and a trusted page plan. The brief alone creates a one-page starter with curated tokens.
+1. Call `create_project` with a `projectId`, `name`, `business` and `audience`. Set `siteType` to `luxury`, `saas`, `commerce` or `creative`. Each family has its own layout, typography, component styling and default hero. You can supply a Design System v1 and a trusted page plan. The brief alone creates a one-page starter that uses the supplied goals when present.
 2. Call `generate_site` with the same `projectId` to write the Astro source and build static HTML. Repeating the call reuses the completed build.
 3. Call `preview_site` with the same `projectId` and open the returned local URL on this machine. The preview listens on `127.0.0.1` while the MCP process is running. After a restart, call `preview_site` again to reopen the saved build.
 
 Projects default to `.generated/mcp` inside the checkout. Configure `BUYERSITE_PROJECT_ROOT` in the MCP entry to use a different local directory. This workflow uses structured project data or curated defaults and requires no model key.
+
+See the [Astro starter content guide](site-builder/README.md#astro-starter-content) for section fields, links, footers and contact forms.
 
 ## Migration policy
 

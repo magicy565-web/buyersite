@@ -23,6 +23,14 @@ The Site Builder is the trusted Astro generation and asset pipeline used by Buye
 
 `project-compiler.mjs` validates a Website Project and generates an isolated Astro source tree. The local MCP service builds that tree and opens a project-scoped loopback preview.
 
+## Astro starter content
+
+Set `siteType` to `luxury`, `saas`, `commerce` or `creative`. The theme governs layout and component styles. A supplied Design System v1 supplies the color and font tokens. Stored projects without `siteType` use a matching site type from their design system industry when present, otherwise Creative. Completed artifacts continue to preview as built.
+
+All 21 [registered section types](../visual-engine/component-registry.mjs) are rendered by the starter. Sections accept `heading`, `eyebrow` and `body`, and may link via `ctaLabel` and `ctaHref`. Set `anchor` for in-page links. Item-based sections use `items` with `title`, `body`, `image`, `imageAlt` and `href` where relevant. Product cards and pricing can use `price`. Pricing cards additionally accept `ctaLabel`, `ctaHref` and `featured`. Metrics use `title` and `value`. Testimonials use `quote`, `author` and optional `role` on the section.
+
+`footer-minimal` takes a flat list of items with `title` and `href`. `footer-columns` accepts groups with `title` and a `links` array of the same items. Use a single footer section per page. `contact-form` posts the name, email and message fields only when supplied with an HTTPS `formAction` that accepts the form payload. Without an action, the section displays its content and any provided CTA. Links accept HTTPS, site routes such as `/work/`, and anchors such as `/work/#projects`. Images accept HTTPS or files placed under `public/assets` in generated source.
+
 ## Guardrails
 
 - Model output is data, never executable code.

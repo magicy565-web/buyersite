@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { validateDesignSystem } from '../visual-engine/director.mjs';
 import { emitDesignTokensCss } from '../visual-engine/css-emitter.mjs';
 import { validatePagePlan } from '../visual-engine/page-plan.mjs';
+import { supportedSiteTypes } from '../visual-engine/layout-planner.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const STARTER = join(ROOT, 'templates/astro-starter');
@@ -13,7 +14,7 @@ const plain = (value) => value !== null && typeof value === 'object' && !Array.i
   (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
 
 function safeContent(value, depth = 0) {
-  if (depth > 4) fail('content nesting too deep');
+  if (depth > 5) fail('content nesting too deep');
   if (value === null || typeof value === 'boolean' || typeof value === 'number') return value;
   if (typeof value === 'string') {
     if (value.length > 2000) fail('content string too long');
@@ -36,30 +37,47 @@ function safeContent(value, depth = 0) {
   fail('content must be JSON data');
 }
 
+const anchor = /^[a-z][a-z0-9-]{0,48}$/;
+const idPart = '[a-z][a-z0-9-]{0,48}';
+const localLink = new RegExp(`^(?:/(?:[a-z0-9-]+/)*(?:#${idPart})?|#${idPart})$`);
+function isHttps(value) {
+  if (typeof value !== 'string' || value.length > 2048 || !/^https:\/\/[^\s\\]+$/i.test(value)) return false;
+  const url = URL.parse(value);
+  return url?.protocol === 'https:' && !url.username && !url.password;
+}
+
 function safeAssetUrl(value, label) {
-  if (value == null) return;
-  if (typeof value !== 'string' || value.length > 2048) fail(label);
-  if (/^https:\/\/[a-z0-9.-]+(?::\d+)?(?:\/[^\s]*)?$/i.test(value)) return;
-  if (/^\/assets\/[a-zA-Z0-9._/-]+$/.test(value) && !value.includes('..')) return;
+  if (isHttps(value)) return;
+  if (typeof value === 'string' && /^\/assets\/[a-zA-Z0-9._/-]+$/.test(value) && !value.includes('..')) return;
   fail(label + ' must be HTTPS or a project /assets path');
 }
 
+function validateLinks(record) {
+  for (const field of ['href', 'ctaHref']) {
+    const value = record[field];
+    if (value != null && !isHttps(value) && (typeof value !== 'string' || /\s/.test(value) || !localLink.test(value))) fail(field);
+  }
+  if (record.image != null) safeAssetUrl(record.image, 'image');
+}
+
 function normalizePageContent(sections) {
+  const anchors = new Set(['main-content']);
   return sections.map((section) => {
     const content = safeContent(section.content);
-    if (content.image != null) safeAssetUrl(content.image, 'image');
-    if (content.ctaHref != null) {
-      if (typeof content.ctaHref !== 'string') fail('ctaHref');
-      if (content.ctaHref.startsWith('/')) {
-        if (!/^\/(?:[a-z0-9-]+\/)*$/.test(content.ctaHref)) fail('ctaHref');
-      } else {
-        safeAssetUrl(content.ctaHref, 'ctaHref');
-      }
+    validateLinks(content);
+    if (content.anchor != null) {
+      if (typeof content.anchor !== 'string' || /\s/.test(content.anchor) || !anchor.test(content.anchor) || anchors.has(content.anchor)) fail('section anchor');
+      anchors.add(content.anchor);
     }
+    if (content.formAction != null && !isHttps(content.formAction)) fail('formAction must be HTTPS');
     if (content.items != null && !Array.isArray(content.items)) fail('items');
     for (const item of content.items ?? []) {
       if (!plain(item)) fail('item');
-      if (item.image != null) safeAssetUrl(item.image, 'item.image');
+      validateLinks(item);
+      if (item.links != null) {
+        if (!Array.isArray(item.links) || item.links.some((link) => !plain(link))) fail('footer links');
+        for (const link of item.links) validateLinks(link);
+      }
     }
     return { component: section.component, variant: section.variant, content };
   });
@@ -69,6 +87,7 @@ export function validateWebsiteProject(input) {
   if (!plain(input) || input.version !== '1.0.0') fail('version');
   if (typeof input.id !== 'string' || !/^[a-z0-9][a-z0-9-]{2,62}$/.test(input.id)) fail('id');
   if (typeof input.name !== 'string' || !input.name.trim() || input.name.length > 100) fail('name');
+  if (input.siteType != null && !supportedSiteTypes.includes(input.siteType)) fail('siteType');
   if (!plain(input.brief) || typeof input.brief.business !== 'string' || !input.brief.business.trim() ||
       typeof input.brief.audience !== 'string' || !input.brief.audience.trim() || !Array.isArray(input.brief.goals) ||
       input.brief.goals.length > 12) fail('brief');
@@ -85,6 +104,7 @@ export function validateWebsiteProject(input) {
     version: '1.0.0',
     id: input.id,
     name: input.name.trim(),
+    ...(input.siteType == null ? {} : { siteType: input.siteType }),
     status: 'preview',
     brief: safeContent(input.brief),
     designSystem,
@@ -122,6 +142,7 @@ export async function compileWebsiteProject(input, outputDir) {
       version: project.version,
       id: project.id,
       name: project.name,
+      siteType: project.siteType ?? (supportedSiteTypes.includes(designSystem.identity.industry) ? designSystem.identity.industry : 'creative'),
       brief: project.brief,
       designSystem,
       pages: project.pages,

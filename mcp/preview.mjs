@@ -29,7 +29,12 @@ async function startPreview(root) {
       response.writeHead(200, { 'Content-Type': mimeTypes[extname(file)] ?? 'application/octet-stream' });
       response.end(request.method === 'HEAD' ? undefined : bytes);
     } catch (error) {
-      response.writeHead(['ENOENT', 'ENOTDIR', 'EISDIR'].includes(error.code) ? 404 : 500).end();
+      if (!['ENOENT', 'ENOTDIR', 'EISDIR'].includes(error.code)) {
+        response.writeHead(500).end();
+        return;
+      }
+      const notFound = await readFile(join(root, '404.html')).catch(() => undefined);
+      response.writeHead(404, { 'Content-Type': 'text/html; charset=utf-8' }).end(request.method === 'HEAD' ? undefined : notFound);
     }
   });
   await new Promise((done, reject) => {

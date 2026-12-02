@@ -46,17 +46,37 @@ test('rejects executable component names and unsafe asset URLs', () => {
   assert.throws(() => validateWebsiteProject(unsafeAsset), /must be HTTPS/);
 });
 
+test('checks section links, nested footer links and configured form actions', () => {
+  const input = project();
+  const sections = input.pages[0].sections;
+  sections.push({ component: 'footer-columns', content: {
+    items: [{ title: 'Studio', links: [{ title: 'Work', href: '/work/#projects' }] }],
+  } });
+  sections.push({ component: 'contact-form', content: { anchor: 'contact', formAction: 'https://example.org/contact' } });
+  assert.doesNotThrow(() => validateWebsiteProject(input));
+  sections[1].content.items[0].links[0].href = '//example.org/';
+  assert.throws(() => validateWebsiteProject(input), /: href/);
+  sections[1].content.items[0].links[0].href = '/work/';
+  sections[2].content.formAction = '/contact/';
+  assert.throws(() => validateWebsiteProject(input), /formAction must be HTTPS/);
+  sections[2].content.formAction = 'https://example.org/contact';
+  sections[0].content.anchor = 'contact';
+  assert.throws(() => validateWebsiteProject(input), /section anchor/);
+});
+
 test('compiles an isolated Astro project with generated design tokens', async () => {
   const parent = await mkdtemp(join(tmpdir(), 'buyersite-'));
   const target = join(parent, 'northstar');
   try {
-    const result = await compileWebsiteProject(project(), target);
+    const custom = { ...project(), siteType: 'luxury' };
+    const result = await compileWebsiteProject(custom, target);
     assert.equal(result.pageCount, 2);
     const data = JSON.parse(await readFile(join(target, 'src/data/site-project.json'), 'utf8'));
     assert.equal(data.name, 'Northstar Studio');
+    assert.equal(data.siteType, 'luxury');
     const css = await readFile(join(target, 'src/styles/design-system.css'), 'utf8');
     assert.match(css, /--color-canvas: #f5f2ec/);
-    await assert.rejects(() => compileWebsiteProject(project(), target), /output already exists/);
+    await assert.rejects(() => compileWebsiteProject(custom, target), /output already exists/);
   } finally {
     await rm(parent, { recursive: true, force: true });
   }

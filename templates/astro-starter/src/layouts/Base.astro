@@ -1,24 +1,29 @@
 ---
 import '../styles/site.css';
-const { title, description, siteName } = Astro.props;
+import '../styles/themes.css';
+import Section from '../components/Section.astro';
+const { title, description, siteName, siteType, pages = [], activePath, footer } = Astro.props;
+const links = pages.filter((page) => page.path !== '/');
 ---
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme={siteType}>
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="description" content={description} />
-    <meta name="generator" content={Astro.generator} />
-    <title>{title} · {siteName}</title>
+    {description && <meta name="description" content={description} />}
+    <title>{title === siteName ? siteName : title + ' · ' + siteName}</title>
   </head>
   <body>
+    <a class="skip-link" href="#main-content">Skip to content</a>
     <header class="site-header">
-      <a class="brand" href="/">{siteName}</a>
-      <nav aria-label="Main navigation">
-        <slot name="navigation" />
-      </nav>
+      <a class="brand" href="/" aria-current={activePath === '/' ? 'page' : undefined}>{siteName}</a>
+      {links.length > 0 && <nav class="main-nav" aria-label="Main navigation">
+        {links.map((item) => <a href={item.path} aria-current={item.path === activePath ? 'page' : undefined}>{item.title}</a>)}
+      </nav>}
     </header>
-    <main><slot /></main>
-    <footer class="site-footer"><span>{siteName}</span><span>Designed with Buyersite · Built with Astro</span></footer>
+    <main id="main-content"><slot /></main>
+    {footer ? <Section section={footer} siteName={siteName} /> : (
+      <footer class="site-footer footer-minimal"><a class="brand" href="/">{siteName}</a></footer>
+    )}
   </body>
 </html>

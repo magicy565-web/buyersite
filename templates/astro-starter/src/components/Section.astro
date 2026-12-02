@@ -1,71 +1,138 @@
 ---
-const { section } = Astro.props;
-const content = section.content ?? {};
-const items = Array.isArray(content.items) ? content.items : [];
-const hasImage = typeof content.image === 'string' && content.image.length > 0;
-const hasCta = typeof content.ctaHref === 'string' && typeof content.ctaLabel === 'string';
+import SectionHeading from './SectionHeading.astro';
+const { section, primaryHeading = false, pageTitle } = Astro.props;
+const { component, variant, content } = section;
+const items = content.items ?? [];
+const isHero = component.startsWith('hero-');
+const isFooter = component === 'footer-minimal' || component === 'footer-columns';
+const isGrid = ['feature-grid', 'bento-grid', 'project-grid', 'product-showcase'].includes(component);
+const HeroHeading = primaryHeading ? 'h1' : 'h2';
+const isLead = primaryHeading && isHero;
+const hasCta = content.ctaHref && content.ctaLabel;
+const hasContact = component === 'contact-form' && content.formAction;
 ---
-{section.component.startsWith('hero-') ? (
-  <section class:list={['hero', 'hero-' + section.component.replace('hero-', ''), 'variant-' + section.variant]}>
+{isHero && (
+  <section id={content.anchor} class:list={['hero', component, 'variant-' + variant, { 'has-image': content.image }]}>
     <div class="hero-copy">
       {content.eyebrow && <p class="eyebrow">{content.eyebrow}</p>}
-      <h1>{content.heading ?? 'A considered digital presence.'}</h1>
+      <HeroHeading>{content.heading || pageTitle}</HeroHeading>
       {content.body && <p class="lede">{content.body}</p>}
       {hasCta && <a class="button" href={content.ctaHref}>{content.ctaLabel}</a>}
     </div>
-    {hasImage && <div class="hero-media"><img src={content.image} alt={content.imageAlt ?? ''} loading="eager" /></div>}
-  </section>
-) : section.component === 'intro-statement' ? (
-  <section class="intro-statement section-shell">
-    {content.eyebrow && <p class="eyebrow">{content.eyebrow}</p>}
-    <h2>{content.heading}</h2>
-    {content.body && <p>{content.body}</p>}
-  </section>
-) : ['feature-grid', 'bento-grid', 'project-grid', 'product-showcase', 'logo-wall'].includes(section.component) ? (
-  <section class:list={['content-grid', 'section-shell', 'grid-' + section.component]}>
-    {content.heading && <header class="section-heading"><p class="eyebrow">{content.eyebrow}</p><h2>{content.heading}</h2><p>{content.body}</p></header>}
-    <div class="grid-items">
-      {items.map((item, index) => <article class="grid-item">
-        {item.image && <img src={item.image} alt={item.imageAlt ?? ''} loading="lazy" />}
-        <span class="item-index">{String(index + 1).padStart(2, '0')}</span>
-        <h3>{item.title}</h3>
-        {item.body && <p>{item.body}</p>}
-      </article>)}
+    <div class="hero-media" aria-hidden={content.image ? undefined : 'true'}>
+      {content.image && <img src={content.image} alt={content.imageAlt ?? ''} loading={isLead ? 'eager' : 'lazy'} />}
     </div>
   </section>
-) : section.component === 'image-gallery' ? (
-  <section class="gallery section-shell">
-    {items.map((item) => <figure>{item.image && <img src={item.image} alt={item.imageAlt ?? ''} loading="lazy" />}{item.title && <figcaption>{item.title}</figcaption>}</figure>)}
-  </section>
-) : section.component === 'testimonial' ? (
-  <section class="testimonial section-shell">
-    <blockquote>{content.quote}</blockquote>
-    <p>{content.author}{content.role ? ' · ' + content.role : ''}</p>
-  </section>
-) : section.component === 'cta-panel' || section.component === 'contact-form' ? (
-  <section class="cta-panel section-shell">
-    <p class="eyebrow">{content.eyebrow ?? 'NEXT STEP'}</p><h2>{content.heading ?? 'Let’s make something meaningful.'}</h2>
-    {content.body && <p>{content.body}</p>}
+)}
+
+{isFooter && (
+  <footer id={content.anchor} class:list={['site-footer', component]}>
+    <div class="footer-brand">
+      <a class="brand" href="/">{content.heading || Astro.props.siteName}</a>
+      {content.body && <p>{content.body}</p>}
+    </div>
+    {items.length > 0 && (
+      <nav class="footer-nav" aria-label="Footer navigation">
+        {component === 'footer-columns' ? items.map((group) => (
+          <div>
+            {group.title && <h2>{group.title}</h2>}
+            {(group.links ?? [group]).filter((link) => link.href && link.title).map((link) => (
+              <a href={link.href}>{link.title}</a>
+            ))}
+          </div>
+        )) : items.filter((link) => link.href && link.title).map((link) => (
+          <a href={link.href}>{link.title}</a>
+        ))}
+      </nav>
+    )}
+  </footer>
+)}
+
+{!isHero && !isFooter && (
+  <section id={content.anchor} class:list={['section-shell', component, 'variant-' + variant, { 'conversion-panel': component === 'cta-panel' || component === 'contact-form' }]}>
+    <SectionHeading heading={content.heading} eyebrow={content.eyebrow} body={content.body} />
+    {component === 'intro-statement' && items.length > 0 && (
+      <ul class="intro-list">{items.map((item) => <li>{item.title}</li>)}</ul>
+    )}
+
+    {isGrid && <div class="grid-items">
+      {items.map((item) => <article class="grid-item">
+        {item.image && <img src={item.image} alt={item.imageAlt ?? ''} loading="lazy" />}
+        <div class="item-copy">
+          {item.label && <p class="eyebrow">{item.label}</p>}
+          {item.title && <h3>{item.href ? <a href={item.href}>{item.title}</a> : item.title}</h3>}
+          {component === 'product-showcase' && item.price && <p class="price">{item.price}</p>}
+          {item.body && <p>{item.body}</p>}
+        </div>
+      </article>)}
+    </div>}
+
+    {component === 'image-gallery' && <div class="gallery-grid">
+      {items.filter((item) => item.image).map((item) => <figure>
+        <img src={item.image} alt={item.imageAlt ?? ''} loading="lazy" />
+        {item.title && <figcaption>{item.title}</figcaption>}
+      </figure>)}
+    </div>}
+
+    {component === 'testimonial' && content.quote && <figure class="quotation">
+      <blockquote><p>{content.quote}</p></blockquote>
+      {content.author && <figcaption>{content.author}{content.role && ' · ' + content.role}</figcaption>}
+    </figure>}
+
+    {component === 'pricing-table' && <div class="pricing-grid">
+      {items.map((item) => <article class:list={['price-card', { featured: item.featured === true }]}>
+        {item.label && <p class="eyebrow">{item.label}</p>}
+        <h3>{item.title}</h3>
+        {item.price && <p class="price">{item.price}</p>}
+        {item.body && <p>{item.body}</p>}
+        {item.ctaHref && <a class="button" href={item.ctaHref}>{item.ctaLabel || item.title}</a>}
+      </article>)}
+    </div>}
+
+    {component === 'feature-alternating' && items.map((item, index) => <article class:list={['alternating-row', { reverse: index % 2 === 1, 'has-image': item.image }]}>
+      <div class="alternating-copy">
+        {item.label && <p class="eyebrow">{item.label}</p>}
+        <h3>{item.href ? <a href={item.href}>{item.title}</a> : item.title}</h3>
+        {item.body && <p>{item.body}</p>}
+      </div>
+      {item.image && <img src={item.image} alt={item.imageAlt ?? ''} loading="lazy" />}
+    </article>)}
+
+    {component === 'logo-wall' && <ul class="logos">
+      {items.map((item) => <li>{item.image ? <img src={item.image} alt={item.imageAlt || item.title || ''} loading="lazy" /> : item.title}</li>)}
+    </ul>}
+
+    {component === 'faq-list' && items.map((item) => <details>
+      <summary>{item.title}</summary>
+      {item.body && <p>{item.body}</p>}
+    </details>)}
+
+    {component === 'metrics-band' && <dl class="metrics">
+      {items.map((item) => <div><dt>{item.title}</dt><dd>{item.value}</dd></div>)}
+    </dl>}
+
+    {component === 'process-steps' && <ol class="steps">
+      {items.map((item) => <li><h3>{item.title}</h3>{item.body && <p>{item.body}</p>}</li>)}
+    </ol>}
+
+    {component === 'article-list' && <ul class="articles">
+      {items.map((item) => <li><article>
+        {item.image && <img src={item.image} alt={item.imageAlt ?? ''} loading="lazy" />}
+        <div>
+          {item.label && <p class="eyebrow">{item.label}</p>}
+          <h3>{item.href ? <a href={item.href}>{item.title}</a> : item.title}</h3>
+          {item.body && <p>{item.body}</p>}
+        </div>
+      </article></li>)}
+    </ul>}
+
+    {hasContact && <form method="post" action={content.formAction} class="contact-fields">
+      <label>Name<input name="name" autocomplete="name" required maxlength="120" /></label>
+      <label>Email<input type="email" name="email" autocomplete="email" required maxlength="254" /></label>
+      <label class="message">Message<textarea name="message" rows="5" required maxlength="4000"></textarea></label>
+      <button class="button" type="submit">{content.submitLabel || 'Send message'}</button>
+    </form>}
+
     {hasCta && <a class="button" href={content.ctaHref}>{content.ctaLabel}</a>}
   </section>
-) : section.component === 'pricing-table' ? (
-  <section class="pricing section-shell">
-    {content.heading && <header class="section-heading"><p class="eyebrow">{content.eyebrow}</p><h2>{content.heading}</h2><p>{content.body}</p></header>}
-    <div class="pricing-grid">{items.map((item) => <article class="price-card"><p class="eyebrow">{item.label}</p><h3>{item.title}</h3><p class="price">{item.price}</p><p>{item.body}</p>{item.ctaHref && <a class="button" href={item.ctaHref}>{item.ctaLabel ?? 'Get started'}</a>}</article>)}</div>
-  </section>
-) : section.component === 'feature-alternating' ? (
-  <section class="alternating section-shell">{content.heading && <header class="section-heading"><p class="eyebrow">{content.eyebrow}</p><h2>{content.heading}</h2><p>{content.body}</p></header>}{items.map((item, index) => <article class:list={['alternating-row', index % 2 ? 'reverse' : '']}><div class="alternating-copy"><span class="item-index">{String(index + 1).padStart(2, '0')}</span><h3>{item.title}</h3><p>{item.body}</p></div>{item.image && <img src={item.image} alt={item.imageAlt ?? ''} loading="lazy" />}</article>)}</section>
-) : section.component === 'logo-wall' ? (
-  <section class="logo-wall section-shell">{content.heading && <h2>{content.heading}</h2>}<div>{items.map((item) => <span>{item.title}</span>)}</div></section>
-) : section.component === 'faq-list' ? (
-  <section class="faq section-shell">
-    {content.heading && <h2>{content.heading}</h2>}
-    {items.map((item) => <details><summary>{item.title}</summary><p>{item.body}</p></details>)}
-  </section>
-) : section.component === 'metrics-band' ? (
-  <section class="metrics section-shell">{items.map((item) => <div><strong>{item.value}</strong><span>{item.title}</span></div>)}</section>
-) : section.component === 'process-steps' ? (
-  <section class="steps section-shell">{items.map((item, index) => <article><span>{String(index + 1).padStart(2, '0')}</span><h3>{item.title}</h3><p>{item.body}</p></article>)}</section>
-) : (
-  <section class="generic-section section-shell">{content.heading && <h2>{content.heading}</h2>}{content.body && <p>{content.body}</p>}</section>
 )}

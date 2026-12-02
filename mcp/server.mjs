@@ -18,7 +18,7 @@ function toolResult(result) {
 }
 
 mcp.registerTool('create_project', {
-  description: 'Create a local Buyersite project from a business brief. Supply a validated page plan and design system to customize the starter.',
+  description: 'Create a local Buyersite project with a Luxury, SaaS, Commerce or Creative theme. Supply a validated page plan and design system to customize the starter.',
   inputSchema: {
     projectId, name: text(100), siteType: z.enum(['luxury', 'saas', 'commerce', 'creative']).default('creative'),
     business: text(500), audience: text(500), goals: z.array(text(240)).max(8).optional(),

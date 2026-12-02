@@ -6,6 +6,7 @@ import { promisify } from 'node:util';
 import { compileWebsiteProject, validateWebsiteProject } from '../site-builder/project-compiler.mjs';
 import { getArtDirectionOptions } from '../visual-engine/art-directions.mjs';
 import { createVisualBrief } from '../visual-engine/director.mjs';
+import { planPages } from '../visual-engine/layout-planner.mjs';
 
 const require = createRequire(import.meta.url);
 const astroEntry = join(dirname(require.resolve('astro/package.json')), 'bin', 'astro.mjs');
@@ -13,10 +14,10 @@ const modules = join(import.meta.dirname, '..', 'node_modules');
 const run = promisify(execFile);
 
 const palettes = {
-  luxury: ['#f5f2ec', '#1e2524', '#315a50', '#a65435', '#555e57', 'Georgia'],
-  saas: ['#f5f8ff', '#14253d', '#194699', '#333fa4', '#4d5c71', 'Arial'],
-  commerce: ['#faf5ed', '#2c231e', '#603f2d', '#963b20', '#5d534a', 'Georgia'],
-  creative: ['#f8f4ea', '#221e2c', '#463070', '#99413c', '#514858', 'Georgia'],
+  luxury: ['#f3eee5', '#242923', '#285649', '#8c482a', '#555b51', 'Georgia'],
+  saas: ['#f5f8ff', '#12203c', '#234fd4', '#213eb0', '#495a76', 'Arial'],
+  commerce: ['#faf4e9', '#30211b', '#793722', '#983d25', '#60534a', 'Georgia'],
+  creative: ['#f6f4ef', '#17161a', '#3022a8', '#4b2fc4', '#534f5b', 'Arial'],
 };
 
 function defaultDesign(name, brief, siteType) {
@@ -42,11 +43,17 @@ function defaultDesign(name, brief, siteType) {
   };
 }
 
-function defaultPages(name, brief) {
-  return [{
-    id: 'home', path: '/', title: name, purpose: brief.business.slice(0, 300),
-    sections: [{ component: 'hero-editorial', content: { heading: name, body: brief.business } }],
-  }];
+function defaultPages(name, brief, siteType) {
+  const purpose = brief.business.slice(0, 300);
+  const [home] = planPages({ siteName: name, siteType, pages: [{ name: 'Home', purpose }] });
+  const [hero] = home.sections;
+  const goals = brief.goals.length ? [{
+    component: { luxury: 'intro-statement', saas: 'feature-grid', commerce: 'feature-grid', creative: 'bento-grid' }[siteType],
+    content: { anchor: 'overview', heading: 'Project focus', items: brief.goals.map((title) => ({ title })) },
+  }] : [];
+  return [{ ...home, title: name, sections: [{ ...hero, content: {
+    heading: name, body: brief.business, ...(goals.length ? { ctaLabel: 'Explore', ctaHref: '#overview' } : {}),
+  } }, ...goals] }];
 }
 
 async function builtSite(path) {
@@ -72,9 +79,9 @@ export function projectStore(root) {
   async function create({ projectId, name, siteType, designSystem, pages, ...input }) {
     const { outputContract, ...brief } = createVisualBrief(input);
     const project = validateWebsiteProject({
-      version: '1.0.0', id: projectId, name, brief,
+      version: '1.0.0', id: projectId, name, siteType, brief,
       designSystem: designSystem ?? defaultDesign(name, brief, siteType),
-      pages: pages ?? defaultPages(name, brief),
+      pages: pages ?? defaultPages(name, brief, siteType),
     });
     await mkdir(root, { recursive: true });
     const path = directory(projectId);

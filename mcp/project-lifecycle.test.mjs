@@ -51,10 +51,29 @@ test('the stdio server creates, generates and previews an isolated two-page site
     assert.equal(home.status, 200);
     assert.equal(home.headers.get('x-robots-tag'), 'noindex, nofollow');
     const html = await home.text();
+    assert.match(html, /data-theme="luxury"/);
     assert.match(html, /Spaces for slower living/);
     assert.match(html, /href="\/work\//);
     assert.match(await (await fetch(new URL('/work/', url))).text(), /House by the coast/);
-    assert.equal((await fetch(new URL('/missing/', url))).status, 404);
+    const missing = await fetch(new URL('/missing/', url));
+    assert.equal(missing.status, 404);
+    assert.match(await missing.text(), /Page not found/);
+
+    const starters = { luxury: 'hero-fullscreen', saas: 'hero-split', commerce: 'hero-fullscreen', creative: 'hero-editorial' };
+    for (const [siteType, hero] of Object.entries(starters)) {
+      const projectId = `theme-${siteType}`;
+      const created = await call('create_project', { projectId, name: `Starter ${siteType}`, siteType, business: 'Test business', audience: 'Test audience', goals: ['Make planning easier'] });
+      assert.deepEqual(created.structuredContent.pages, ['/']);
+      const build = await call('generate_site', { projectId });
+      assert.ok(!build.isError, build.content[0]?.text);
+      const preview = await call('preview_site', { projectId });
+      const html = await (await fetch(preview.structuredContent.url)).text();
+      assert.match(html, new RegExp(`data-theme="${siteType}"`));
+      assert.match(html, new RegExp(`class="hero ${hero} `));
+      assert.match(html, /href="#overview"/);
+      assert.match(html, /id="overview"/);
+      assert.match(html, /Make planning easier/);
+    }
   } finally {
     await client.close();
     await rm(root, { recursive: true, force: true });
