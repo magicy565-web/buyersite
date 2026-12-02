@@ -1,0 +1,26 @@
+---
+const { images } = Astro.props;
+---
+<buyersite-gallery>
+  <div class="gallery-grid">
+    {images.map((item) => <figure>
+      <a href={item.image} data-gallery-image aria-label={item.title || item.imageAlt || 'Open image'}>
+        <img src={item.image} alt={item.imageAlt ?? ''} loading="lazy" />
+      </a>
+      {item.title && <figcaption>{item.title}</figcaption>}
+    </figure>)}
+  </div>
+  {images.length > 0 && <dialog class="lightbox" aria-label="Image gallery">
+    <div class="lightbox-actions">
+      {images.length > 1 && <div>
+        <button type="button" data-gallery-prev>Previous</button>
+        <button type="button" data-gallery-next>Next</button>
+      </div>}
+      <button type="button" data-gallery-close autofocus>Close</button>
+    </div>
+    <figure>
+      <img data-gallery-display alt="" />
+      <figcaption data-gallery-caption aria-live="polite"></figcaption>
+    </figure>
+  </dialog>}
+</buyersite-gallery>

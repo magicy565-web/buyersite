@@ -27,9 +27,11 @@ test('the stdio server creates, generates and previews an isolated two-page site
       pages: [
         { id: 'home', path: '/', title: 'Home', purpose: 'Meet the studio', sections: [
           { component: 'hero-split', content: { heading: 'Spaces for slower living', ctaLabel: 'Selected work', ctaHref: '/work/' } },
+          { component: 'project-grid', content: { items: [{ title: 'Coast house', category: 'Residential' }] } },
         ] },
         { id: 'work', path: '/work/', title: 'Work', purpose: 'See our portfolio', sections: [
           { component: 'hero-editorial', content: { heading: 'House by the coast' } },
+          { component: 'image-gallery', content: { items: [{ title: 'The facade', image: 'https://example.org/facade.webp' }] } },
         ] },
       ],
     };
@@ -54,7 +56,13 @@ test('the stdio server creates, generates and previews an isolated two-page site
     assert.match(html, /data-theme="luxury"/);
     assert.match(html, /Spaces for slower living/);
     assert.match(html, /href="\/work\//);
-    assert.match(await (await fetch(new URL('/work/', url))).text(), /House by the coast/);
+    assert.match(html, /<buyersite-filter>[\s\S]*data-filter="Residential"/);
+    const script = html.match(/<script[^>]+src="([^"]+\.js)"/);
+    const scriptCode = script ? await (await fetch(new URL(script[1], url))).text() : html;
+    assert.match(scriptCode, /customElements\.define\(['"`]buyersite-filter['"`]/);
+    const work = await (await fetch(new URL('/work/', url))).text();
+    assert.match(work, /House by the coast/);
+    assert.match(work, /<buyersite-gallery>[\s\S]*<dialog/);
     const missing = await fetch(new URL('/missing/', url));
     assert.equal(missing.status, 404);
     assert.match(await missing.text(), /Page not found/);

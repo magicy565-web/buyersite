@@ -17,7 +17,7 @@ const palettes = {
   luxury: ['#f3eee5', '#242923', '#285649', '#8c482a', '#555b51', 'Georgia'],
   saas: ['#f5f8ff', '#12203c', '#234fd4', '#213eb0', '#495a76', 'Arial'],
   commerce: ['#faf4e9', '#30211b', '#793722', '#983d25', '#60534a', 'Georgia'],
-  creative: ['#f6f4ef', '#17161a', '#3022a8', '#4b2fc4', '#534f5b', 'Arial'],
+  creative: ['#171816', '#efefe5', '#d9ef50', '#cedf72', '#c2c5b5', 'Arial'],
 };
 
 function defaultDesign(name, brief, siteType) {

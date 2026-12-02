@@ -74,6 +74,7 @@ function normalizePageContent(sections) {
     for (const item of content.items ?? []) {
       if (!plain(item)) fail('item');
       validateLinks(item);
+      if (item.category != null && (typeof item.category !== 'string' || item.category !== item.category.trim() || !item.category || item.category.length > 48)) fail('item category');
       if (item.links != null) {
         if (!Array.isArray(item.links) || item.links.some((link) => !plain(link))) fail('footer links');
         for (const link of item.links) validateLinks(link);

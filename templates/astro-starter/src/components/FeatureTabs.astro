@@ -1,0 +1,17 @@
+---
+const { items, label, uid } = Astro.props;
+---
+<buyersite-tabs class="feature-tabs" aria-label={label}>
+  <div class="tab-strip" data-tabs hidden>
+    {items.map((item, index) => <button type="button" id={uid + '-tab-' + index} data-tab>{item.title}</button>)}
+  </div>
+  {items.map((item, index) => (
+    <article class="feature-view" id={uid + '-view-' + index} data-tab-panel>
+      {item.label && <p class="eyebrow">{item.label}</p>}
+      <h3>{item.title}</h3>
+      {item.body && <p>{item.body}</p>}
+      {item.image && <img src={item.image} alt={item.imageAlt ?? ''} loading="lazy" />}
+      {item.href && <a href={item.href}>{item.ctaLabel || item.title}</a>}
+    </article>
+  ))}
+</buyersite-tabs>

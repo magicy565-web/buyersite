@@ -31,6 +31,8 @@ All 21 [registered section types](../visual-engine/component-registry.mjs) are r
 
 `footer-minimal` takes a flat list of items with `title` and `href`. `footer-columns` accepts groups with `title` and a `links` array of the same items. Use a single footer section per page. `contact-form` posts the name, email and message fields only when supplied with an HTTPS `formAction` that accepts the form payload. Without an action, the section displays its content and any provided CTA. Links accept HTTPS, site routes such as `/work/`, and anchors such as `/work/#projects`. Images accept HTTPS or files placed under `public/assets` in generated source.
 
+Add `category` to cards or articles to show filter buttons. Galleries with images support opening the image, previous/next controls and Escape. Give a hero the `interactive` variant and supply two or more `items` to render keyboard-operable tabs. Use `tabsLabel` or `filterLabel` for descriptive control names where needed. The generated HTML keeps content and direct image links available when scripts are disabled.
+
 ## Guardrails
 
 - Model output is data, never executable code.

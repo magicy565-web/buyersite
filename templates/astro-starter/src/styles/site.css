@@ -193,3 +193,43 @@ main { min-height: 68vh; }
   .bento-grid .grid-items, .contact-fields, .gallery-grid { grid-template-columns: minmax(0, 1fr); }
   .bento-grid .grid-item:first-child { grid-column: auto; }
 }
+
+buyersite-filter, buyersite-tabs, buyersite-gallery { display: block; }
+[hidden] { display: none !important; }
+.filter-controls { display: flex; align-items: center; justify-content: space-between; gap: .7rem 1rem; flex-wrap: wrap; margin-block: 0 1.5rem; }
+.filter-options, .tab-strip, .lightbox-actions, .lightbox-actions > div { display: flex; flex-wrap: wrap; gap: .45rem; }
+.filter-options button, .tab-strip button, .lightbox-actions button {
+  min-height: 2.65rem;
+  border: 1px solid currentColor;
+  border-radius: var(--button-radius, .25rem);
+  padding: .5rem .85rem;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font: 600 .85rem/1.3 var(--font-heading, Arial, sans-serif);
+}
+.filter-options button[aria-pressed="true"] { background: var(--color-ink); color: var(--color-canvas); }
+.filter-options button:focus-visible, .tab-strip button:focus-visible { outline-color: var(--color-accent); }
+.filter-status { font-size: .85rem; color: var(--color-muted); }
+.tab-strip { margin-bottom: 1.3rem; }
+.tab-strip button[aria-selected="true"] { background: var(--color-canvas); color: var(--color-ink); }
+.feature-view { min-width: 0; padding: clamp(1.2rem, 4vw, 2.5rem); background: var(--surface); }
+.feature-view + .feature-view { margin-top: .6rem; }
+.feature-view > * + * { margin-top: .75rem; }
+.feature-view h3 { font-size: clamp(1.45rem, 3vw, 2.5rem); }
+.feature-view p { line-height: 1.6; }
+.gallery-grid a { display: block; overflow: hidden; }
+.gallery-grid a img { transition: transform .3s ease-out; }
+.gallery-grid a:is(:hover, :focus-visible) img { transform: scale(1.04); }
+.lightbox { width: min(54rem, calc(100% - 2rem)); max-height: calc(100dvh - 2rem); padding: clamp(.8rem, 3vw, 1.5rem); border: 1px solid var(--rule); background: var(--color-canvas); color: var(--color-ink); }
+.lightbox::backdrop { background: #101310d9; }
+.lightbox-actions { justify-content: space-between; margin-bottom: .75rem; }
+.lightbox-actions > button { margin-inline-start: auto; }
+.lightbox img { height: min(65dvh, 36rem); object-fit: contain; }
+.lightbox figcaption { margin-top: .65rem; }
+
+.hero-interactive { grid-template-columns: minmax(0, 1fr) minmax(0, .95fr); align-items: center; }
+.hero-fullscreen.hero-interactive { min-height: auto; }
+@media (max-width: 720px) {
+  .hero-interactive { grid-template-columns: minmax(0, 1fr); }
+}
