@@ -1,13 +1,13 @@
 /* Editorial blocks inherit the edition's reviewed palette and self-hosted type. */
-.editorial-container { width: 100%; max-width: var(--wide-width); margin-inline: auto; padding-inline: 1rem; }
-.editorial-cover-plate { display: flex; min-height: min(51rem, 84svh); flex-direction: column; justify-content: space-between; gap: 4rem; padding-block: clamp(2rem, 5vw, 4.5rem); }
+.editorial-container { width: 100%; max-width: var(--wide-width); margin-inline: auto; padding-inline: clamp(1rem, 3vw, 2rem); }
+.editorial-cover-plate { display: flex; min-height: min(54rem, 88svh); flex-direction: column; justify-content: space-between; gap: 4rem; padding-block: clamp(2rem, 5vw, 5rem); }
 /* The masthead crosses the picture; protect its full width as well as the story column. */
 @media (min-width: 1024px) {
   .editorial-cover-plate::after { background: linear-gradient(to bottom, color-mix(in srgb, var(--plate) 80%, transparent) 0 35%, transparent 65%), linear-gradient(100deg, color-mix(in srgb, var(--plate) 92%, transparent) 0 54%, color-mix(in srgb, var(--plate) 60%, transparent) 72%, color-mix(in srgb, var(--plate) 25%, transparent)); }
 }
-.editorial-cover .edition-wordmark { max-width: 100%; font-family: var(--font-heading); font-weight: 800; font-size: clamp(3rem, 10vw, 8rem); line-height: .9; letter-spacing: -.065em; }
+.editorial-cover-masthead { position: relative; }\n.editorial-cover-masthead::after { content: ''; display: block; width: min(10rem, 34vw); margin-top: 1.6rem; border-top: 3px solid var(--primary-on-plate); }\n.editorial-cover .edition-wordmark { max-width: 12ch; font-family: var(--font-heading); font-weight: 800; font-size: clamp(3rem, 10vw, 8rem); line-height: .88; letter-spacing: -.075em; text-wrap: balance; }
 .edition-description { max-width: 32rem; margin-top: 1.25rem; color: var(--on-plate-muted); font-size: 1rem; line-height: 1.5; }
-.editorial-cover-story { max-width: 32rem; }
+.editorial-cover-body { display: flex; justify-content: space-between; align-items: end; }\n.editorial-cover-story { max-width: 34rem; }
 .editorial-cover-context { margin-bottom: .85rem; color: var(--on-plate-muted); font-family: var(--font-heading); font-size: .9rem; }
 .editorial-cover-story h2 { font-family: var(--font-heading); font-size: clamp(1.9rem, 4.2vw, 3.35rem); font-weight: 700; letter-spacing: -.035em; line-height: 1.05; text-wrap: balance; }
 .editorial-cover-story h2 a { color: var(--on-plate); text-decoration: none; }
@@ -15,11 +15,11 @@
 .editorial-cover-story > p:not(.editorial-cover-context) { max-width: 30rem; margin-top: 1rem; color: var(--on-plate-muted); font-size: 1.06rem; line-height: 1.55; }
 .editorial-actions { display: flex; flex-wrap: wrap; gap: .8rem; margin-top: 1.75rem; }
 .editorial-caption { margin-block: .65rem 0; color: var(--muted); font-family: var(--font-heading); font-size: .75rem; line-height: 1.55; overflow-wrap: anywhere; }
-.editorial-section { margin-block: clamp(3rem, 7vw, 6.5rem); }
+.editorial-section { margin-block: clamp(4rem, 8vw, 8rem); }
 .editorial-section h2 { font-family: var(--font-heading); font-size: clamp(1.8rem, 3.4vw, 3rem); font-weight: 700; line-height: 1.08; letter-spacing: -.035em; text-wrap: balance; }
 .editorial-section h2 a { text-decoration: none; }
 .editorial-section h2 a:hover { color: var(--primary); }
-.editorial-section-label { margin-bottom: 1.1rem; font-family: var(--font-heading); font-size: .95rem; font-weight: 600; color: var(--primary); }
+.editorial-section-label { display: flex; align-items: center; gap: .7rem; margin-bottom: 1.1rem; font-family: var(--font-heading); font-size: .78rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--primary); }\n.editorial-section-label::before { content: ''; display: inline-block; width: 2.25rem; border-top: 2px solid currentColor; }
 .editorial-deck { margin-top: 1.2rem; max-width: 58ch; font-size: 1.125rem; line-height: 1.65; }
 .editorial-text-link { display: inline-block; margin-top: 1.2rem; padding-block: .55rem; font-family: var(--font-heading); font-size: .95rem; font-weight: 600; text-underline-offset: .25em; }
 .editorial-source-note { color: var(--muted); font-size: .9rem; line-height: 1.6; margin-top: 1rem; max-width: 65ch; }
@@ -27,16 +27,16 @@
 .editorial-facts > div { display: grid; grid-template-columns: minmax(6rem, 1fr) minmax(0, 1.6fr); column-gap: 1rem; padding-block: .95rem; border-bottom: 1px solid var(--border); }
 .editorial-facts dt { font-family: var(--font-heading); font-size: .875rem; font-weight: 500; }
 .editorial-facts dd { font-size: 1rem; line-height: 1.5; overflow-wrap: anywhere; }
-.supplier-feature { display: grid; gap: 2rem; align-items: center; }
+.supplier-feature { display: grid; gap: 2rem; align-items: center; }\n.supplier-feature-copy { padding-block: .5rem; }
 .supplier-feature-media { min-width: 0; }
 .supplier-feature-media img { display: block; width: 100%; height: auto; aspect-ratio: 4 / 3; object-fit: cover; }
 .supplier-feature-copy { min-width: 0; }
-.product-story { display: grid; gap: 1.5rem 3rem; padding-top: 2rem; border-top: 2px solid var(--foreground); }
+.product-story { display: grid; gap: 1.5rem 3rem; padding-top: 2.25rem; border-top: 2px solid var(--foreground); }
 .product-story > * { min-width: 0; }
 .product-story-media img { display: block; width: 100%; height: auto; aspect-ratio: 3 / 2; object-fit: cover; }
 .product-story-summary { padding-top: 0; border-top: 0; }
 .product-story-summary .editorial-facts { margin-top: 0; }
-.buying-checklist { display: grid; gap: 2.5rem 4rem; padding-block: 2.5rem; border-block: 2px solid var(--foreground); }
+.buying-checklist { display: grid; gap: 2.5rem 4rem; padding-block: 3rem; border-block: 2px solid var(--foreground); }
 .buying-checklist > * { min-width: 0; }
 .buying-checklist-questions dl > div { padding-block: 1rem; border-bottom: 1px solid var(--border); }
 .buying-checklist-questions dl > div:first-child { padding-top: 0; }
@@ -45,7 +45,7 @@
 .editorial-enquiry-link { display: inline-block; margin-top: 1.5rem; font-family: var(--font-heading); text-decoration: none; background: var(--primary); color: var(--on-primary); border-color: var(--primary); }
 .editorial-enquiry-link:hover { background: var(--primary-hover); color: var(--on-primary); }
 .editorial-archive-heading { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 1rem; border-bottom: 2px solid var(--foreground); padding-bottom: .7rem; margin-top: 3rem; }
-.editorial-archive-heading h2 { font-family: var(--font-heading); font-size: 1.4rem; font-weight: 600; }
+.editorial-archive-heading h2 { display: flex; align-items: center; gap: .7rem; }\n.editorial-archive-heading h2::before { content: ''; width: .55rem; height: .55rem; background: var(--primary); }\n.editorial-archive-heading h2 { font-family: var(--font-heading); font-size: 1.4rem; font-weight: 600; }
 .editorial-archive-folio { margin-block: 2rem; color: var(--muted); font-family: var(--font-heading); font-size: .85rem; }
 .editorial-article-checklist { max-width: var(--content-width); margin-inline: auto; padding-inline: 1rem; }
 html[data-editorial-style='atelier'] .editorial-section h2 { font-family: var(--font-body); font-weight: 600; letter-spacing: -.04em; }
@@ -61,7 +61,7 @@ html[data-editorial-style='industrial'] .product-story-summary { border-top-widt
   .product-story-details { grid-column: 1; }
   .product-story-summary { grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: clamp(2rem, 6vw, 6rem); }
   .product-story-summary .product-story-details { grid-column: 2; }
-  .buying-checklist:not(.buying-checklist-compact) { grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); }
+  .buying-checklist:not(.buying-checklist-compact) { grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); }\n  .supplier-feature-copy { padding-block: 2rem; }\n  .editorial-reading-route { padding-inline: .25rem; }
 }
 @media (max-width: 480px) {
   .editorial-cover-plate { min-height: 39rem; gap: 3rem; }
@@ -75,9 +75,9 @@ html[data-editorial-style='industrial'] .product-story-summary { border-top-widt
 
 /* Buying information reads as a dossier: clear sections, unboxed facts and useful links. */
 .editorial-reading-route { display: flex; flex-wrap: wrap; align-items: baseline; gap: .75rem 2rem; padding-block: 1.5rem; border-bottom: 1px solid var(--border); font-family: var(--font-heading); }
-.editorial-reading-route > p { color: var(--muted); font-size: .85rem; }
+.editorial-reading-route > p { color: var(--muted); font-size: .72rem; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; }
 .editorial-reading-route ul { display: flex; flex-wrap: wrap; gap: .5rem 1.75rem; list-style: none; margin: 0; padding: 0; }
-.editorial-reading-route a { display: inline-block; padding-block: .5rem; font-size: .95rem; text-underline-offset: .25em; }
+.editorial-reading-route a { display: inline-block; padding-block: .5rem; font-size: .95rem; text-underline-offset: .25em; }\n.editorial-reading-route a:hover { color: var(--primary); }
 .editorial-details-heading { font-family: var(--font-heading); font-size: .95rem; font-weight: 600; }
 .product-story-details > .editorial-facts { margin-top: .8rem; }
 .editorial-open-points { margin-top: 1.5rem; }
