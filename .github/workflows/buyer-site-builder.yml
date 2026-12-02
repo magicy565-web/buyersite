@@ -9,6 +9,8 @@ on:
     paths:
       - 'src/**'
       - 'site-builder/**'
+      - 'visual-engine/**'
+      - 'templates/**'
       - 'scripts/**'
       - 'runtime/**'
       - 'drizzle/**'
@@ -46,6 +48,8 @@ jobs:
           version: '11.25.0'
       - name: Install locked dependencies
         run: pnpm install --frozen-lockfile
+      - name: Test Visual Engine contracts and planners
+        run: node --test visual-engine/*.test.mjs
       - name: Install Chromium for browser acceptance
         run: pnpm exec playwright install --with-deps chromium
       - name: Verify conversion and aggregate feedback
