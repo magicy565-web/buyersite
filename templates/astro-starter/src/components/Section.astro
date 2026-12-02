@@ -48,6 +48,15 @@ const hasCta = typeof content.ctaHref === 'string' && typeof content.ctaLabel ==
     {content.body && <p>{content.body}</p>}
     {hasCta && <a class="button" href={content.ctaHref}>{content.ctaLabel}</a>}
   </section>
+) : section.component === 'pricing-table' ? (
+  <section class="pricing section-shell">
+    {content.heading && <header class="section-heading"><p class="eyebrow">{content.eyebrow}</p><h2>{content.heading}</h2><p>{content.body}</p></header>}
+    <div class="pricing-grid">{items.map((item) => <article class="price-card"><p class="eyebrow">{item.label}</p><h3>{item.title}</h3><p class="price">{item.price}</p><p>{item.body}</p>{item.ctaHref && <a class="button" href={item.ctaHref}>{item.ctaLabel ?? 'Get started'}</a>}</article>)}</div>
+  </section>
+) : section.component === 'feature-alternating' ? (
+  <section class="alternating section-shell">{content.heading && <header class="section-heading"><p class="eyebrow">{content.eyebrow}</p><h2>{content.heading}</h2><p>{content.body}</p></header>}{items.map((item, index) => <article class:list={['alternating-row', index % 2 ? 'reverse' : '']}><div class="alternating-copy"><span class="item-index">{String(index + 1).padStart(2, '0')}</span><h3>{item.title}</h3><p>{item.body}</p></div>{item.image && <img src={item.image} alt={item.imageAlt ?? ''} loading="lazy" />}</article>)}</section>
+) : section.component === 'logo-wall' ? (
+  <section class="logo-wall section-shell">{content.heading && <h2>{content.heading}</h2>}<div>{items.map((item) => <span>{item.title}</span>)}</div></section>
 ) : section.component === 'faq-list' ? (
   <section class="faq section-shell">
     {content.heading && <h2>{content.heading}</h2>}
