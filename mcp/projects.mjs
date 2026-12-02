@@ -153,5 +153,34 @@ export function projectStore(root) {
     return join(site, 'dist');
   }
 
-  return { create: async (input) => save(prepare(input)), prepare, save, build, generate, previewPath };
+  async function getProject(projectId) {
+    return summary(await read(projectId));
+  }
+
+  async function updateProject(projectId, patch) {
+    const current = await read(projectId);
+    const allowed = ['name', 'brief', 'designSystem', 'pages'];
+    if (patch === null || typeof patch !== 'object' || Array.isArray(patch) ||
+        Object.keys(patch).some((key) => !allowed.includes(key))) {
+      throw new TypeError('INVALID_PROJECT_UPDATE: only name, brief, designSystem and pages can be updated.');
+    }
+    const mergedBrief = patch.brief ? { ...current.brief, ...patch.brief } : current.brief;
+    const next = validateWebsiteProject({
+      ...current,
+      name: patch.name ?? current.name,
+      brief: mergedBrief,
+      designSystem: patch.designSystem ?? current.designSystem,
+      pages: patch.pages ?? current.pages,
+      revision: current.revision + 1,
+      updatedAt: new Date().toISOString(),
+    });
+    const path = directory(projectId);
+    const temporary = join(root, `project-${projectId}.update-${Date.now()}.json`);
+    await writeFile(temporary, JSON.stringify(next, null, 2) + '\\n', { flag: 'wx' });
+    await rename(temporary, join(path, 'project.json'));
+    await rm(join(path, 'site'), { recursive: true, force: true });
+    return summary(next);
+  }
+
+  return { create: async (input) => save(prepare(input)), get: getProject, update: updateProject, prepare, save, build, generate, previewPath };
 }
