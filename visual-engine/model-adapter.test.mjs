@@ -10,7 +10,7 @@ test('requires a configured API key and HTTPS endpoint', () => {
 test('validates structured model response before returning a design system', async () => {
   const expected = {
     version: '1.0.0',
-    identity: { name: 'Studio', industry: 'Design', audience: 'Clients', artDirection: 'A considered editorial visual direction.' },
+    identity: { name: 'Studio', industry: 'Design', audience: 'Clients', artDirection: 'A considered editorial visual direction.', references: [] },
     tokens: {
       colors: { canvas: '#f5f2ec', ink: '#202a25', brand: '#315a50', accent: '#c36d4b', muted: '#777b75' },
       spacing: { xs: '0.25rem', sm: '0.5rem', md: '1rem', lg: '2rem' },
@@ -26,6 +26,17 @@ test('validates structured model response before returning a design system', asy
   const fetchImpl = async (_url, init) => {
     assert.equal(init.method, 'POST');
     assert.equal(init.headers.authorization, 'Bearer secret');
+    const { schema, strict } = JSON.parse(init.body).response_format.json_schema;
+    assert.equal(strict, true);
+    const checkObjects = (node) => {
+      if (node.type === 'object') {
+        assert.equal(node.additionalProperties, false);
+        assert.deepEqual([...node.required].sort(), Object.keys(node.properties).sort());
+        Object.values(node.properties).forEach(checkObjects);
+      }
+      if (node.items) checkObjects(node.items);
+    };
+    checkObjects(schema);
     return { ok: true, json: async () => ({ choices: [{ message: { content: JSON.stringify(expected) } }] }) };
   };
   const adapter = createDesignModelAdapter({ apiKey: 'secret', model: 'test-model', fetchImpl });

@@ -3,6 +3,8 @@ import { getArtDirectionOptions } from './art-directions.mjs';
 
 const DEFAULT_ENDPOINT = 'https://api.openai.com/v1/chat/completions';
 const fail = (code) => { const error = new Error(code); error.code = code; throw error; };
+const closedObject = (properties) => ({ type: 'object', additionalProperties: false, required: Object.keys(properties), properties });
+const stringFields = (...names) => closedObject(Object.fromEntries(names.map((name) => [name, { type: 'string' }])));
 
 function bounded(value, max, name) {
   if (typeof value !== 'string' || !value.trim() || value.length > max) fail('INVALID_' + name.toUpperCase());
@@ -65,16 +67,16 @@ export function createDesignModelAdapter({
         required: ['version', 'identity', 'tokens', 'type', 'layout', 'components', 'motion'],
         properties: {
           version: { const: '1.0.0' },
-          identity: { type: 'object', additionalProperties: false, required: ['name','industry','audience','artDirection'], properties: {
+          identity: { type: 'object', additionalProperties: false, required: ['name','industry','audience','artDirection','references'], properties: {
             name: { type: 'string' }, industry: { type: 'string' }, audience: { type: 'string' }, artDirection: { type: 'string' },
             references: { type: 'array', items: { type: 'string' } }
           }},
           tokens: { type: 'object', additionalProperties: false, required: ['colors','spacing','radii','shadows','borders'], properties: {
-            colors: { type: 'object', additionalProperties: { type: 'string' } },
-            spacing: { type: 'object', additionalProperties: { type: 'string' } },
-            radii: { type: 'object', additionalProperties: { type: 'string' } },
-            shadows: { type: 'object', additionalProperties: { type: 'string' } },
-            borders: { type: 'object', additionalProperties: { type: 'string' } }
+            colors: stringFields('canvas', 'ink', 'brand', 'accent', 'muted'),
+            spacing: stringFields('xs', 'sm', 'md', 'lg'),
+            radii: stringFields('sm', 'md', 'lg'),
+            shadows: stringFields('soft', 'raised'),
+            borders: stringFields('subtle', 'strong')
           }},
           type: { type: 'object', additionalProperties: false, required: ['display','heading','body','label','scale'], properties: {
             display: { type: 'string' }, heading: { type: 'string' }, body: { type: 'string' }, label: { type: 'string' },
@@ -82,7 +84,7 @@ export function createDesignModelAdapter({
           }},
           layout: { type: 'object', additionalProperties: false, required: ['maxWidth','grid','breakpoints','pageRhythm'], properties: {
             maxWidth: { type: 'string' }, grid: { type: 'string', enum: ['editorial','bento','asymmetric','commerce','portfolio','saas'] },
-            breakpoints: { type: 'object', additionalProperties: { type: 'integer' }, required: ['mobile','tablet','desktop'] },
+            breakpoints: closedObject({ mobile: { type: 'integer' }, tablet: { type: 'integer' }, desktop: { type: 'integer' } }),
             pageRhythm: { type: 'string' }
           }},
           components: { type: 'array', items: { type: 'string' }, minItems: 4, maxItems: 32 },

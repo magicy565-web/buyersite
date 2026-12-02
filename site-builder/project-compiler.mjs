@@ -1,6 +1,6 @@
-import { cp, lstat, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
-import { dirname, join, resolve, sep } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { validateDesignSystem } from '../visual-engine/director.mjs';
 import { emitDesignTokensCss } from '../visual-engine/css-emitter.mjs';
@@ -47,12 +47,19 @@ function safeAssetUrl(value, label) {
 function normalizePageContent(sections) {
   return sections.map((section) => {
     const content = safeContent(section.content);
-    if (content.image) safeAssetUrl(content.image, 'image');
-    if (content.ctaHref && !content.ctaHref.startsWith('/')) safeAssetUrl(content.ctaHref, 'ctaHref');
-    if (content.ctaHref && content.ctaHref.startsWith('/') &&
-        (!/^\/(?:[a-z0-9-]+\/)*$/.test(content.ctaHref) || content.ctaHref.includes('..'))) fail('ctaHref');
+    if (content.image != null) safeAssetUrl(content.image, 'image');
+    if (content.ctaHref != null) {
+      if (typeof content.ctaHref !== 'string') fail('ctaHref');
+      if (content.ctaHref.startsWith('/')) {
+        if (!/^\/(?:[a-z0-9-]+\/)*$/.test(content.ctaHref)) fail('ctaHref');
+      } else {
+        safeAssetUrl(content.ctaHref, 'ctaHref');
+      }
+    }
+    if (content.items != null && !Array.isArray(content.items)) fail('items');
     for (const item of content.items ?? []) {
-      if (item && item.image) safeAssetUrl(item.image, 'item.image');
+      if (!plain(item)) fail('item');
+      if (item.image != null) safeAssetUrl(item.image, 'item.image');
     }
     return { component: section.component, variant: section.variant, content };
   });
@@ -92,32 +99,40 @@ export function validateWebsiteProject(input) {
 
 export async function compileWebsiteProject(input, outputDir) {
   const project = validateWebsiteProject(input);
+  const css = emitDesignTokensCss(project.designSystem);
   if (typeof outputDir !== 'string' || !outputDir.trim()) fail('outputDir');
-  const target = resolve(outputDir);
-  if (target === ROOT || target === dirname(target)) fail('unsafe outputDir');
-  await mkdir(dirname(target), { recursive: true });
-  const parent = await realpath(dirname(target));
-  if (target !== parent && !target.startsWith(parent + sep)) fail('output path');
+  const requested = resolve(outputDir);
+  if (requested === dirname(requested)) fail('unsafe outputDir');
+  await mkdir(dirname(requested), { recursive: true });
+  const target = join(await realpath(dirname(requested)), basename(requested));
   try {
-    await lstat(target);
-    fail('output already exists');
+    await mkdir(target);
   } catch (error) {
-    if (error.code !== 'ENOENT') throw error;
+    if (error.code === 'EEXIST') fail('output already exists');
+    throw error;
   }
-  await cp(STARTER, target, { recursive: true, errorOnExist: true, force: false });
-  const designSystem = { ...project.designSystem };
-  delete designSystem.fingerprint;
-  await writeFile(join(target, 'src/data/site-project.json'), JSON.stringify({
-    version: project.version,
-    id: project.id,
-    name: project.name,
-    brief: project.brief,
-    designSystem,
-    pages: project.pages,
-    revision: project.revision,
-    sourceFingerprint: project.sourceFingerprint,
-  }, null, 2) + '\n', { flag: 'wx' });
-  await writeFile(join(target, 'src/styles/design-system.css'), emitDesignTokensCss(project.designSystem), { flag: 'w' });
+  try {
+    for (const entry of await readdir(STARTER)) {
+      await cp(join(STARTER, entry), join(target, entry), { recursive: true, errorOnExist: true, force: false });
+    }
+    const { fingerprint, ...designSystem } = project.designSystem;
+    const dataDir = join(target, 'src/data');
+    await mkdir(dataDir, { recursive: true });
+    await writeFile(join(dataDir, 'site-project.json'), JSON.stringify({
+      version: project.version,
+      id: project.id,
+      name: project.name,
+      brief: project.brief,
+      designSystem,
+      pages: project.pages,
+      revision: project.revision,
+      sourceFingerprint: project.sourceFingerprint,
+    }, null, 2) + '\n', { flag: 'wx' });
+    await writeFile(join(target, 'src/styles/design-system.css'), css);
+  } catch (error) {
+    await rm(target, { recursive: true, force: true });
+    throw error;
+  }
   return {
     outputDir: target,
     projectId: project.id,

@@ -2,7 +2,13 @@ import { lookup } from 'node:dns/promises';
 import { request } from 'node:https';
 import { isIP } from 'node:net';
 import { createHash } from 'node:crypto';
-import { SiteInputError } from './compile.mjs';
+class SiteInputError extends Error {
+  constructor(code, message) {
+    super(message);
+    this.name = 'SiteInputError';
+    this.code = code;
+  }
+}
 
 function denied(code, message) { throw new SiteInputError(code, message); }
 function ipv4Public(ip) {
@@ -58,7 +64,7 @@ async function pinnedGet(url, pin, byteLimit = 900_000) {
       method: 'GET', timeout: 12000, servername: url.hostname,
       headers: { 'user-agent': 'BuyerSiteBuilder/0.1 (+review-only)',
         'accept': 'text/html,text/plain;q=0.7', 'accept-language': 'en,zh;q=0.6' },
-      lookup(host, opts, done) {
+      lookup(_host, opts, done) {
         if (opts?.all) done(null, [{ address: pin, family: isIP(pin) }]);
         else done(null, pin, isIP(pin));
       },

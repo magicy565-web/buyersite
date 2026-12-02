@@ -43,13 +43,34 @@ Use Node 24 and pnpm 11.25.0.
 ```sh
 pnpm install --frozen-lockfile
 pnpm test:site-builder
-node --test visual-engine/*.test.mjs
+pnpm test:visual-engine
+pnpm test:mcp
 pnpm check
 pnpm build
-pnpm verify:output
+pnpm exec playwright install chromium
+pnpm test:browser
 ```
 
-The current Visual Engine milestone defines the safe Design System v1 contract, normalizes and fingerprints model-proposed design data, and tests validation. It does not yet invoke a model or render arbitrary CSS. The existing Site Builder and visual-review pipeline are being integrated in subsequent steps.
+## Use Buyersite from OpenMausBot
+
+In **Plugins → MCP servers → Add server**, paste a stdio configuration with the absolute path to this checkout. Use the absolute Node 24 executable path if it is unavailable on the app's PATH.
+
+```json
+{
+  "mcpServers": {
+    "buyersite": {
+      "command": "node",
+      "args": ["/absolute/path/to/buyersite/mcp/server.mjs"]
+    }
+  }
+}
+```
+
+1. Call `create_project` with a `projectId`, `name`, `business` and `audience`. Set `siteType` to `luxury`, `saas`, `commerce` or `creative`. You can supply a Design System v1 and a trusted page plan. The brief alone creates a one-page starter with curated tokens.
+2. Call `generate_site` with the same `projectId` to write the Astro source and build static HTML. Repeating the call reuses the completed build.
+3. Call `preview_site` with the same `projectId` and open the returned local URL on this machine. The preview listens on `127.0.0.1` while the MCP process is running. After a restart, call `preview_site` again to reopen the saved build.
+
+Projects default to `.generated/mcp` inside the checkout. Configure `BUYERSITE_PROJECT_ROOT` in the MCP entry to use a different local directory. This workflow uses structured project data or curated defaults and requires no model key.
 
 ## Migration policy
 

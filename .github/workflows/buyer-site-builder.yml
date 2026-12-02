@@ -9,6 +9,10 @@ on:
       - 'visual-engine/**'
       - 'templates/**'
       - 'site-builder/**'
+      - 'mcp/**'
+      - 'tests/browser/**'
+      - 'playwright.config.ts'
+      - 'tsconfig.json'
       - 'astro.config.mjs'
       - 'package.json'
       - 'pnpm-lock.yaml'
@@ -41,9 +45,15 @@ jobs:
         run: pnpm test:visual-engine
       - name: Test retained generic Site Builder contracts
         run: pnpm test:site-builder
+      - name: Test MCP project lifecycle
+        run: pnpm test:mcp
       - name: Astro type check
         run: pnpm check
       - name: Build Buyersite
         run: pnpm build
       - name: Verify static output exists
         run: test -s dist/index.html
+      - name: Install Chromium
+        run: pnpm exec playwright install --with-deps chromium
+      - name: Verify responsive browser layouts
+        run: pnpm test:browser

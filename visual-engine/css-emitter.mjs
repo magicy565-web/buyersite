@@ -1,13 +1,9 @@
 import { validateDesignSystem } from './director.mjs';
 
-const FONT = /^[a-zA-Z0-9 ,'-]{1,100}$/;
 const kebab = (value) => value.replace(/[A-Z]/g, (letter) => '-' + letter.toLowerCase());
 
 export function emitDesignTokensCss(input) {
   const design = validateDesignSystem(input);
-  for (const key of ['display', 'heading', 'body', 'label']) {
-    if (!FONT.test(design.type[key])) throw new TypeError('INVALID_DESIGN_SYSTEM: type.' + key);
-  }
   const lines = [':root {'];
   for (const [key, value] of Object.entries(design.tokens.colors)) lines.push('  --color-' + kebab(key) + ': ' + value + ';');
   for (const [key, value] of Object.entries(design.tokens.spacing)) lines.push('  --space-' + kebab(key) + ': ' + value + ';');

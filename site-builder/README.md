@@ -21,7 +21,7 @@ The Site Builder is the trusted Astro generation and asset pipeline used by Buye
 - `media-rights.mjs`: licensed-media rights validation.
 - `visual-review.mjs`: screenshot-based visual assessment.
 
-Enterprise Studio jobs, buyer/supplier data exports, magazine compilation and the old tenant-specific Worker have been removed from the active product. A generic project compiler and project-scoped preview worker will replace them.
+`project-compiler.mjs` validates a Website Project and generates an isolated Astro source tree. The local MCP service builds that tree and opens a project-scoped loopback preview.
 
 ## Guardrails
 

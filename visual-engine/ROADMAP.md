@@ -70,11 +70,12 @@ Implemented on the branch:
 - Generic Design System and Website Project contracts, normalized design fingerprints, bounded brief handling, art-direction options and deterministic page recipes are present.
 - CSS token emission, trusted component registry and page-plan validation are implemented with tests.
 - A minimal Astro starter and project compiler now generate isolated Astro projects from validated structured data.
-- CI was simplified to Visual Engine, retained media/site-builder tests, Astro check and Astro build.
+- The local stdio MCP service creates projects, builds their Astro sites and opens loopback previews. Tests cover all three tools with a two-page project.
+- CI runs Visual Engine and Site Builder tests, MCP lifecycle tests, Astro check/build and brand-site browser tests at five widths.
 
 Still incomplete:
 - Full legacy documentation/evidence cleanup and dependency/lockfile pruning.
-- Local execution of all unit tests and Astro build; GitHub Actions currently reports failure but its job steps/logs are not available from the connector, so the failure cause is unconfirmed.
-- Browser screenshots and visual acceptance of the new homepage and generated starter.
+- The GitHub Actions account billing issue prevents hosted verification jobs from starting.
+- Automated screenshot-bound visual review and revision of generated sites.
 - Real model provider integration and AI image generation workflow.
-- MCP server migration, private preview orchestration, publishing and rollback.
+- Additional project lifecycle and editing tools, authorized publishing and rollback.

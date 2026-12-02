@@ -1,0 +1,62 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+
+test('the stdio server creates, generates and previews an isolated two-page site', { timeout: 120_000 }, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'buyersite-mcp-'));
+  const projectId = 'northstar-studio';
+  const client = new Client({ name: 'buyersite-test', version: '1.0.0' });
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: [join(import.meta.dirname, 'server.mjs')],
+    env: { ...process.env, BUYERSITE_PROJECT_ROOT: root },
+    stderr: 'inherit',
+  });
+  const call = (name, args = { projectId }) => client.callTool({ name, arguments: args }, undefined, { timeout: 100_000 });
+  try {
+    await client.connect(transport);
+    assert.deepEqual((await client.listTools()).tools.map(({ name }) => name), ['create_project', 'generate_site', 'preview_site']);
+    assert.equal((await call('preview_site')).isError, true);
+
+    const input = {
+      projectId, name: 'Northstar Studio', business: 'Architecture practice', audience: 'Homeowners', siteType: 'luxury',
+      pages: [
+        { id: 'home', path: '/', title: 'Home', purpose: 'Meet the studio', sections: [
+          { component: 'hero-split', content: { heading: 'Spaces for slower living', ctaLabel: 'Selected work', ctaHref: '/work/' } },
+        ] },
+        { id: 'work', path: '/work/', title: 'Work', purpose: 'See our portfolio', sections: [
+          { component: 'hero-editorial', content: { heading: 'House by the coast' } },
+        ] },
+      ],
+    };
+    const created = await call('create_project', input);
+    assert.deepEqual(created.structuredContent.pages, ['/', '/work/']);
+    assert.equal((await call('create_project', input)).isError, true);
+    assert.equal((await call('generate_site', { projectId: '../outside' })).isError, true);
+    assert.equal((await call('preview_site')).isError, true);
+
+    const build = await call('generate_site');
+    assert.equal(build.isError, undefined, build.content[0]?.text);
+    const generated = build.structuredContent;
+    assert.match(generated.sourceFingerprint, /^[a-f0-9]{64}$/);
+    assert.deepEqual((await call('generate_site')).structuredContent, generated);
+    const { url } = (await call('preview_site')).structuredContent;
+    assert.match(url, /^http:\/\/127\.0\.0\.1:\d+\/$/);
+    assert.equal((await call('preview_site')).structuredContent.url, url);
+    const home = await fetch(url);
+    assert.equal(home.status, 200);
+    assert.equal(home.headers.get('x-robots-tag'), 'noindex, nofollow');
+    const html = await home.text();
+    assert.match(html, /Spaces for slower living/);
+    assert.match(html, /href="\/work\//);
+    assert.match(await (await fetch(new URL('/work/', url))).text(), /House by the coast/);
+    assert.equal((await fetch(new URL('/missing/', url))).status, 404);
+  } finally {
+    await client.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});

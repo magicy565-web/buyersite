@@ -1,11 +1,12 @@
 import { createHash } from 'node:crypto';
 
 const HEX = /^#[0-9a-f]{6}$/i;
-const LENGTH = /^[0-9.]+(px|rem|em)$/;
+const LENGTH = /^(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(px|rem|em)$/;
 const SLUG = /^[a-z][a-z0-9-]{1,48}$/;
 const GRIDS = new Set(['editorial', 'bento', 'asymmetric', 'commerce', 'portfolio', 'saas']);
-const SHADOW = /^[0-9.]+px\s+[0-9.]+px\s+[0-9.]+px(?:\s+[0-9.]+px)?\s+rgba?\([0-9.,%\s]+\)$/;
-const BORDER = /^[0-9.]+px\s+(?:solid|dashed)\s+#[0-9a-f]{6}$/i;
+const SHADOW = /^(?:-?(?:\d+(?:\.\d+)?|\.\d+)(?:px|rem|em) +){3,4}(?:rgba?\([0-9.,% ]+\)|#[0-9a-f]{6,8})$/i;
+const BORDER = /^(?:\d+(?:\.\d+)?|\.\d+)px +(?:solid|dashed) +#[0-9a-f]{6}$/i;
+const FONT = /^[a-zA-Z0-9 ,'-]{1,100}$/;
 
 const fail = (message) => { throw new TypeError('INVALID_DESIGN_SYSTEM: ' + message); };
 const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -13,10 +14,15 @@ const boundedString = (value, max, label) => {
   if (typeof value !== 'string' || value.length > max || !value.trim()) fail(label);
   return value.trim();
 };
-const validMap = (value, pattern, label, min = 1) => {
-  if (!isRecord(value) || Object.keys(value).length < min) fail(label);
+const cssValue = (value, max, pattern, label) => {
+  if (typeof value !== 'string' || value.length > max || /[\r\n]/.test(value) || !pattern.test(value)) fail(label);
+  return value;
+};
+const validMap = (value, pattern, label, min, maxValueLength = 64) => {
+  if (!isRecord(value) || Object.keys(value).length < min || Object.keys(value).length > 32) fail(label);
   for (const [key, entry] of Object.entries(value)) {
-    if (!/^[a-z][a-zA-Z0-9-]{0,40}$/.test(key) || typeof entry !== 'string' || !pattern.test(entry)) fail(label + '.' + key);
+    if (!/^[a-z][a-zA-Z0-9-]{0,40}$/.test(key) || /[\r\n]/.test(key)) fail(label + '.' + key);
+    cssValue(entry, maxValueLength, pattern, label + '.' + key);
   }
   return Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)));
 };
@@ -59,18 +65,18 @@ export function validateDesignSystem(input) {
       colors: validMap(tokens.colors, HEX, 'tokens.colors', 5),
       spacing: validMap(tokens.spacing, LENGTH, 'tokens.spacing', 4),
       radii: validMap(tokens.radii, LENGTH, 'tokens.radii', 3),
-      shadows: validMap(tokens.shadows, /^(?!.*url\().{1,240}$/, 'tokens.shadows', 2),
-      borders: validMap(tokens.borders, /^(?!.*url\().{1,120}$/, 'tokens.borders', 2),
+      shadows: validMap(tokens.shadows, SHADOW, 'tokens.shadows', 2, 240),
+      borders: validMap(tokens.borders, BORDER, 'tokens.borders', 2, 120),
     },
     type: {
-      display: boundedString(typography.display, 100, 'type.display'),
-      heading: boundedString(typography.heading, 100, 'type.heading'),
-      body: boundedString(typography.body, 100, 'type.body'),
-      label: boundedString(typography.label, 100, 'type.label'),
-      scale: [...scale],
+      display: cssValue(boundedString(typography.display, 100, 'type.display'), 100, FONT, 'type.display'),
+      heading: cssValue(boundedString(typography.heading, 100, 'type.heading'), 100, FONT, 'type.heading'),
+      body: cssValue(boundedString(typography.body, 100, 'type.body'), 100, FONT, 'type.body'),
+      label: cssValue(boundedString(typography.label, 100, 'type.label'), 100, FONT, 'type.label'),
+      scale: scale.map((value) => cssValue(value, 20, LENGTH, 'type.scale')),
     },
     layout: {
-      maxWidth: boundedString(layout.maxWidth, 20, 'layout.maxWidth'),
+      maxWidth: cssValue(layout.maxWidth, 20, LENGTH, 'layout.maxWidth'),
       grid: layout.grid,
       breakpoints,
       pageRhythm: boundedString(layout.pageRhythm, 500, 'layout.pageRhythm'),
