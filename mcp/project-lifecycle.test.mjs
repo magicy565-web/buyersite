@@ -30,7 +30,10 @@ test('the stdio server creates, generates and previews an isolated two-page site
           { component: 'project-grid', content: { items: [{ title: 'Coast house', category: 'Residential' }] } },
         ] },
         { id: 'work', path: '/work/', title: 'Work', purpose: 'See our portfolio', sections: [
-          { component: 'hero-editorial', content: { heading: 'House by the coast' } },
+          { component: 'hero-fullscreen', variant: 'case-study', content: { heading: 'House by the coast', items: [
+            { title: 'Arrival', image: 'https://example.org/arrival.webp', imageAlt: 'House and coastline' },
+            { title: 'Inside', image: 'https://example.org/inside.webp', body: 'The windows open to the sea.' },
+          ] } },
           { component: 'image-gallery', content: { items: [{ title: 'The facade', image: 'https://example.org/facade.webp' }] } },
         ] },
       ],
@@ -62,6 +65,9 @@ test('the stdio server creates, generates and previews an isolated two-page site
     assert.match(scriptCode, /customElements\.define\(['"`]buyersite-filter['"`]/);
     const work = await (await fetch(new URL('/work/', url))).text();
     assert.match(work, /House by the coast/);
+    assert.match(work, /class="case-study"/);
+    assert.match(work, /data-orientation="vertical"/);
+    assert.match(work, /The windows open to the sea/);
     assert.match(work, /<buyersite-gallery>[\s\S]*<dialog/);
     const missing = await fetch(new URL('/missing/', url));
     assert.equal(missing.status, 404);

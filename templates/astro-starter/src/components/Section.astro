@@ -2,6 +2,7 @@
 import SectionHeading from './SectionHeading.astro';
 import FeatureTabs from './FeatureTabs.astro';
 import Gallery from './Gallery.astro';
+import CaseStudyHero from './CaseStudyHero.astro';
 const { section, primaryHeading = false, pageTitle, uid } = Astro.props;
 const { component, variant, content } = section;
 const items = content.items ?? [];
@@ -12,12 +13,15 @@ const categories = isGrid || component === 'article-list' ? [...new Set(items.ma
 const filterable = categories.length > 0;
 const ContentWrapper = filterable ? 'buyersite-filter' : 'div';
 const interactiveHero = isHero && variant === 'interactive' && items.length > 0;
+const caseStudy = component === 'hero-fullscreen' && variant === 'case-study' && items.filter((item) => item.image && item.title).length > 1;
 const HeroHeading = primaryHeading ? 'h1' : 'h2';
 const isLead = primaryHeading && isHero;
 const hasCta = content.ctaHref && content.ctaLabel;
 const hasContact = component === 'contact-form' && content.formAction;
 ---
-{isHero && (
+{caseStudy && <CaseStudyHero section={section} headingTag={HeroHeading} title={content.heading || pageTitle} uid={uid} />}
+
+{isHero && !caseStudy && (
   <section id={content.anchor} class:list={['hero', component, 'variant-' + variant, { 'has-image': content.image && !interactiveHero, 'hero-interactive': interactiveHero }]}>
     <div class="hero-copy">
       {content.eyebrow && <p class="eyebrow">{content.eyebrow}</p>}
@@ -68,7 +72,7 @@ const hasContact = component === 'contact-form' && content.formAction;
       <p class="filter-status" data-filter-status aria-live="polite"></p>
     </div>}
     {component === 'intro-statement' && items.length > 0 && (
-      <ul class="intro-list">{items.map((item) => <li>{item.title}</li>)}</ul>
+      <ul class="intro-list">{items.map((item) => <li><strong>{item.title}</strong>{item.body && <p>{item.body}</p>}</li>)}</ul>
     )}
 
     {isGrid && <div class="grid-items">

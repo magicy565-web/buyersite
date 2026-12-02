@@ -172,3 +172,107 @@
 @media (max-width: 480px) {
   [data-theme="luxury"] .gallery-grid > figure:nth-child(even) { margin-top: 0; }
 }
+
+html:has(.case-study) { background: var(--color-canvas, #f2efe7); color: var(--color-ink, #242821); }
+html:has(.case-study) .site-header {
+  margin-inline: clamp(1rem, 3.4vw, 4rem);
+  padding: clamp(1rem, 2.8vw, 2rem) 0;
+  gap: .6rem 1.2rem;
+  align-items: center;
+  border-color: var(--color-ink, #242821);
+}
+html:has(.case-study) .site-header .brand {
+  font: 500 clamp(1.1rem, 1.8vw, 1.5rem)/1 Georgia, serif;
+  letter-spacing: -.03em;
+}
+html:has(.case-study) .main-nav { flex-basis: auto; }
+html:has(.case-study) .main-nav a,
+.case-label,
+.case-index button,
+.case-link {
+  font: 600 .7rem/1.35 var(--font-label, Arial, sans-serif);
+  letter-spacing: .12em;
+  text-transform: uppercase;
+}
+
+.case-study {
+  padding: 0 clamp(1rem, 3.4vw, 4rem) clamp(3rem, 6vw, 6rem);
+  background: var(--color-canvas, #f2efe7);
+}
+.case-layout {
+  display: grid;
+  grid-template: 'intro visual' auto 'index visual' 1fr / minmax(0, .46fr) minmax(0, 1fr);
+  column-gap: clamp(1.5rem, 3vw, 4.5rem);
+  align-items: start;
+}
+.case-intro { grid-area: intro; padding: clamp(2rem, 5vw, 5rem) 0 clamp(1.6rem, 4vw, 3.5rem); }
+.case-label { color: var(--color-muted, #68694d); margin-bottom: clamp(1.4rem, 3vh, 2.75rem); }
+.case-intro :is(h1, h2) {
+  max-width: 12ch;
+  color: var(--color-ink, #262c21);
+  font: 400 clamp(2.65rem, 5.35vw, 6.8rem)/.92 var(--font-display, Georgia, serif);
+  letter-spacing: -.078em;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+.case-intro-copy {
+  margin-top: clamp(1.15rem, 3.5vw, 2.6rem);
+  max-width: 26ch;
+  color: var(--color-muted, #4a5042);
+  font: .98rem/1.65 var(--font-body, Arial, sans-serif);
+}
+.case-link { display: inline-flex; gap: 1.25rem; align-items: center; margin-top: 1rem; color: var(--color-accent, #6a3d30); }
+.case-link span { font-size: 1rem; }
+.case-index { grid-area: index; display: grid; border-top: 1px solid var(--rule, #b2b1a1); }
+.case-index button {
+  display: grid;
+  grid-template-columns: 2rem 1fr auto;
+  align-items: center;
+  gap: .35rem;
+  min-height: 3rem;
+  padding: .4rem 0;
+  border: 0;
+  border-bottom: 1px solid var(--rule, #b2b1a1);
+  background: none;
+  color: var(--color-muted, #4f5648);
+  text-align: start;
+  cursor: pointer;
+}
+.case-index button > span:first-child { color: var(--color-accent, #6a3d30); font-variant-numeric: tabular-nums; }
+.case-index button[aria-selected="true"] { color: var(--color-ink, #262c21); }
+.case-index button[aria-selected="true"]::after { content: '↗'; margin-inline-end: .35rem; font-size: 1rem; }
+.case-index button:hover { text-decoration: underline; text-underline-offset: .3em; }
+.case-views { grid-area: visual; min-width: 0; padding-top: clamp(1rem, 2.2vw, 2rem); }
+.case-view + .case-view { margin-top: 1.25rem; }
+.case-view img {
+  aspect-ratio: 1.38;
+  height: auto;
+  object-fit: cover;
+  object-position: 60% 50%;
+  background: #a5a398;
+}
+.case-view figcaption {
+  padding-block: .9rem;
+  border-bottom: 1px solid var(--rule, #b2b1a1);
+  color: var(--color-muted, #4a5042);
+  font: italic clamp(.875rem, 1.3vw, 1.05rem)/1.5 Georgia, serif;
+}
+.variant-folio {
+  border-top: 1px solid var(--rule, #b2b1a1);
+  padding-block: clamp(2.5rem, 5vw, 5rem);
+}
+.variant-folio .section-heading h2 { max-width: 15ch; }
+.variant-folio .intro-list strong { font: 700 .72rem/1.4 var(--font-label, Arial, sans-serif); letter-spacing: .1em; text-transform: uppercase; }
+.variant-folio .intro-list p { margin-top: .35rem; color: var(--color-muted, #4a5042); line-height: 1.55; }
+@media (max-width: 860px) {
+  .case-layout { grid-template: 'intro visual' auto 'index visual' 1fr / minmax(0, .65fr) minmax(0, 1fr); }
+  .case-view img { aspect-ratio: 1; }
+}
+@media (max-width: 640px) {
+  .case-layout { grid-template: 'intro' auto 'index' auto 'visual' auto / minmax(0, 1fr); }
+  .case-intro { padding-block: 1.75rem 1.35rem; }
+  .case-intro :is(h1, h2) { max-width: 10ch; font-size: clamp(3.1rem, 13vw, 5rem); }
+  .case-intro-copy { max-width: 33ch; }
+  .case-index button { min-height: 2.5rem; }
+  .case-view img { aspect-ratio: 1.17; }
+}

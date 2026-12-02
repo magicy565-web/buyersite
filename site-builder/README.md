@@ -33,6 +33,8 @@ All 21 [registered section types](../visual-engine/component-registry.mjs) are r
 
 Add `category` to cards or articles to show filter buttons. Galleries with images support opening the image, previous/next controls and Escape. Give a hero the `interactive` variant and supply two or more `items` to render keyboard-operable tabs. Use `tabsLabel` or `filterLabel` for descriptive control names where needed. The generated HTML keeps content and direct image links available when scripts are disabled.
 
+Give `hero-fullscreen` the `case-study` variant with two or more titled images to compose a photo essay. Each item has `title`, `image`, `imageAlt` and an optional caption in `body`. The optional `folio` variant on `intro-statement` presents design notes below the opening. The [design direction workflow](../visual-engine/ART-DIRECTION.md) shows how to choose this structure for a brief and verify it in the preview.
+
 ## Guardrails
 
 - Model output is data, never executable code.

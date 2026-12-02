@@ -14,6 +14,8 @@ class BuyersiteTabs extends HTMLElement {
       });
     };
     strip.setAttribute('role', 'tablist');
+    const vertical = strip.dataset.orientation === 'vertical';
+    if (vertical) strip.setAttribute('aria-orientation', 'vertical');
     strip.setAttribute('aria-label', this.getAttribute('aria-label') || 'Features');
     tabs.forEach((tab, index) => {
       tab.setAttribute('role', 'tab');
@@ -27,6 +29,10 @@ class BuyersiteTabs extends HTMLElement {
         const moves: Record<string, number> = {
           ArrowLeft: (index + tabs.length - 1) % tabs.length,
           ArrowRight: (index + 1) % tabs.length,
+          ...(vertical ? {
+            ArrowUp: (index + tabs.length - 1) % tabs.length,
+            ArrowDown: (index + 1) % tabs.length,
+          } : {}),
           Home: 0,
           End: tabs.length - 1,
         };
