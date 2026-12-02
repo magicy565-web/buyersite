@@ -19,7 +19,9 @@ test('the stdio server creates, generates and previews an isolated two-page site
   const call = (name, args = { projectId }) => client.callTool({ name, arguments: args }, undefined, { timeout: 100_000 });
   try {
     await client.connect(transport);
-    assert.deepEqual((await client.listTools()).tools.map(({ name }) => name), ['create_project', 'generate_site', 'preview_site']);
+    assert.deepEqual((await client.listTools()).tools.map(({ name }) => name), [
+      'create_project', 'get_design_brief', 'propose_designs', 'preview_design', 'select_design', 'generate_site', 'preview_site',
+    ]);
     assert.equal((await call('preview_site')).isError, true);
 
     const input = {

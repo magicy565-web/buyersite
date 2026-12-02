@@ -16,6 +16,8 @@ Ask for genuinely different page structures. Reject directions that use the same
 
 Choose a direction based on the visitor task and the available content. Then ask the model to produce a bounded Website Project plan with page titles, section order, actual copy, art briefs and acceptance checks. Build the decisive interaction first. Add a trusted component or variant if the available section types cannot express it.
 
+An MCP client can start this process with `get_design_brief`. It authors three buildable plans for the same visitor task and registers them with `propose_designs`. Buyersite checks the visible opening structure and internal links. Use `preview_design` for each candidate to compare the actual outputs. `select_design` promotes the chosen preview's built site and page plan, keeping the existing project if that identifier is already in use. `generate_site` and `preview_site` then work on the selected project.
+
 ## Render and revise
 
 Create the project, generate it and open its preview. Capture the starting screen and at least one changed state of every important interaction. Check responsive layouts at 1440, 1024, 768, 390 and 360 px. Give the review pass the brief, screenshots and observed interaction results. Ask it to identify visible issues by width, element and severity, with a suggested change for each. Reopen the same states after revision. A visual review should use the rendered artifact and distinguish observations from expectations.

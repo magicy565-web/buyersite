@@ -74,6 +74,8 @@ Projects default to `.generated/mcp` inside the checkout. Configure `BUYERSITE_P
 
 See the [Astro starter content guide](site-builder/README.md#astro-starter-content) for section fields, links, footers and contact forms.
 
+For an open-ended brief, have the connected agent call `get_design_brief` and author three alternatives for `propose_designs`. Preview each saved direction with `preview_design`, then call `select_design` to promote the chosen build. The [design workflow](visual-engine/ART-DIRECTION.md) describes the proposal criteria and browser review. The connected agent supplies the creative decisions; Buyersite validates the plans and renders them locally.
+
 ## Migration policy
 
 The Material Notes / Burel Factory pilot is not part of the product identity. Its sample content, branding, routes and buyer conversion flows are being removed from the active application. Useful generic Astro components, site compilation, media-rights checks, private preview and screenshot-review capabilities are retained where they serve the website-builder product.

@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { access, mkdir, mkdtemp, readFile, rename, rm, symlink, unlink, writeFile } from 'node:fs/promises';
+import { access, cp, mkdir, mkdtemp, readFile, rename, rm, symlink, unlink, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
@@ -76,33 +76,40 @@ export function projectStore(root) {
       throw error;
     }
   }
-  async function create({ projectId, name, siteType, designSystem, pages, ...input }) {
+  function prepare({ projectId, name, siteType, designSystem, pages, createdAt, ...input }) {
     const { outputContract, ...brief } = createVisualBrief(input);
-    const project = validateWebsiteProject({
-      version: '1.0.0', id: projectId, name, siteType, brief,
+    return validateWebsiteProject({
+      version: '1.0.0', id: projectId, name, siteType, brief, createdAt,
       designSystem: designSystem ?? defaultDesign(name, brief, siteType),
       pages: pages ?? defaultPages(name, brief, siteType),
     });
+  }
+  function summary(project) {
+    return { projectId: project.id, name: project.name, revision: project.revision, pages: project.pages.map(({ path }) => path) };
+  }
+  async function save(project, { retry = false, builtProject } = {}) {
     await mkdir(root, { recursive: true });
-    const path = directory(projectId);
+    const path = directory(project.id);
+    const temporary = await mkdtemp(join(root, 'project-draft-'));
     try {
-      await mkdir(path);
-    } catch (error) {
-      if (error.code === 'EEXIST') throw new Error(`Project ${projectId} already exists.`);
-      throw error;
+      await writeFile(join(temporary, 'project.json'), JSON.stringify(project, null, 2) + '\n', { flag: 'wx' });
+      if (builtProject) await cp(builtProject, join(temporary, 'site'), { recursive: true, errorOnExist: true, force: false });
+      try {
+        await rename(temporary, path);
+      } catch (error) {
+        if (!['ENOTEMPTY', 'EEXIST', 'EPERM'].includes(error.code)) throw error;
+        const existing = await read(project.id).catch(() => null);
+        if (!existing) throw error;
+        if (retry && existing.sourceFingerprint === project.sourceFingerprint) return summary(project);
+        throw new Error(`Project ${project.id} already exists.`);
+      }
+    } finally {
+      await rm(temporary, { recursive: true, force: true });
     }
-    try {
-      await writeFile(join(path, 'project.json'), JSON.stringify(project, null, 2) + '\n', { flag: 'wx' });
-    } catch (error) {
-      await rm(path, { recursive: true, force: true });
-      throw error;
-    }
-    return { projectId, name: project.name, revision: project.revision, pages: project.pages.map(({ path }) => path) };
+    return summary(project);
   }
 
-  async function generate(projectId, signal) {
-    const project = await read(projectId);
-    const path = directory(projectId);
+  async function build(project, path, signal) {
     const site = join(path, 'site');
     if (!await builtSite(site)) {
       const temporary = await mkdtemp(join(path, 'build-'));
@@ -119,6 +126,7 @@ export function projectStore(root) {
         } finally {
           await unlink(link);
         }
+        await rm(join(compiled, '.astro', 'vite'), { recursive: true, force: true });
         if (!await builtSite(compiled)) throw new Error('Astro did not generate a homepage.');
         try {
           await rename(compiled, site);
@@ -129,6 +137,12 @@ export function projectStore(root) {
         await rm(temporary, { recursive: true, force: true });
       }
     }
+    return join(site, 'dist');
+  }
+
+  async function generate(projectId, signal) {
+    const project = await read(projectId);
+    await build(project, directory(projectId), signal);
     return { projectId, revision: project.revision, sourceFingerprint: project.sourceFingerprint, pages: project.pages.map(({ path }) => path) };
   }
 
@@ -139,5 +153,5 @@ export function projectStore(root) {
     return join(site, 'dist');
   }
 
-  return { create, generate, previewPath };
+  return { create: async (input) => save(prepare(input)), prepare, save, build, generate, previewPath };
 }
