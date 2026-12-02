@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://buyersite.dev/schemas/design-system.v1.json",
+  "title": "Buyersite Design System",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "identity", "tokens", "type", "layout", "components", "motion"],
+  "properties": {
+    "version": { "const": "1.0.0" },
+    "identity": {
+      "type": "object", "additionalProperties": false,
+      "required": ["name", "industry", "audience", "artDirection"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "industry": { "type": "string", "maxLength": 100 },
+        "audience": { "type": "string", "maxLength": 300 },
+        "artDirection": { "type": "string", "minLength": 20, "maxLength": 1200 },
+        "references": { "type": "array", "maxItems": 8, "items": { "type": "string", "format": "uri" } }
+      }
+    },
+    "tokens": {
+      "type": "object", "additionalProperties": false,
+      "required": ["colors", "spacing", "radii", "shadows", "borders"],
+      "properties": {
+        "colors": { "type": "object", "minProperties": 5, "additionalProperties": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" } },
+        "spacing": { "type": "object", "minProperties": 4, "additionalProperties": { "type": "string", "pattern": "^[0-9.]+(px|rem|em)$" } },
+        "radii": { "type": "object", "minProperties": 3, "additionalProperties": { "type": "string", "pattern": "^[0-9.]+(px|rem|em)$" } },
+        "shadows": { "type": "object", "minProperties": 2, "additionalProperties": { "type": "string", "maxLength": 240 } },
+        "borders": { "type": "object", "minProperties": 2, "additionalProperties": { "type": "string", "maxLength": 120 } }
+      }
+    },
+    "type": {
+      "type": "object", "additionalProperties": false,
+      "required": ["display", "heading", "body", "label", "scale"],
+      "properties": {
+        "display": { "type": "string", "maxLength": 100 },
+        "heading": { "type": "string", "maxLength": 100 },
+        "body": { "type": "string", "maxLength": 100 },
+        "label": { "type": "string", "maxLength": 100 },
+        "scale": { "type": "array", "minItems": 5, "maxItems": 9, "items": { "type": "string", "pattern": "^[0-9.]+(rem|px)$" } }
+      }
+    },
+    "layout": {
+      "type": "object", "additionalProperties": false,
+      "required": ["maxWidth", "grid", "breakpoints", "pageRhythm"],
+      "properties": {
+        "maxWidth": { "type": "string", "pattern": "^[0-9.]+(rem|px)$" },
+        "grid": { "type": "string", "enum": ["editorial", "bento", "asymmetric", "commerce", "portfolio", "saas"] },
+        "breakpoints": { "type": "object", "required": ["mobile", "tablet", "desktop"], "additionalProperties": { "type": "integer", "minimum": 320, "maximum": 2560 } },
+        "pageRhythm": { "type": "string", "maxLength": 500 }
+      }
+    },
+    "components": { "type": "array", "minItems": 4, "maxItems": 32, "items": { "type": "string", "pattern": "^[a-z][a-z0-9-]{1,48}$" } },
+    "motion": {
+      "type": "object", "additionalProperties": false,
+      "required": ["principle", "reducedMotion"],
+      "properties": {
+        "principle": { "type": "string", "maxLength": 400 },
+        "reducedMotion": { "const": true }
+      }
+    }
+  }
+}

@@ -1,0 +1,41 @@
+{
+  "version": "1.0.0",
+  "families": [
+    {
+      "id": "luxury-editorial",
+      "siteType": "luxury",
+      "label": "Luxury / Editorial",
+      "description": "Premium architecture, hospitality, interiors and high-end brands.",
+      "defaultArtDirections": ["quiet-luxury", "modernist-gallery", "organic-retreat"],
+      "pageTypes": ["home", "about", "work", "contact"],
+      "visualPrinciples": ["large-format photography", "expressive typography", "editorial asymmetry", "generous whitespace"]
+    },
+    {
+      "id": "modern-saas",
+      "siteType": "saas",
+      "label": "Modern SaaS",
+      "description": "Software, AI products and technology companies.",
+      "defaultArtDirections": ["product-clarity", "technical-editorial", "warm-human"],
+      "pageTypes": ["home", "features", "pricing", "contact"],
+      "visualPrinciples": ["clear value proposition", "product UI imagery", "structured feature storytelling", "strong conversion hierarchy"]
+    },
+    {
+      "id": "commerce",
+      "siteType": "commerce",
+      "label": "Commerce",
+      "description": "Product brands, catalogues and commerce frontends.",
+      "defaultArtDirections": ["campaign-store", "catalogue-modern", "artisan-story"],
+      "pageTypes": ["home", "collection", "about", "contact"],
+      "visualPrinciples": ["consistent product photography", "clear product hierarchy", "editorial merchandising", "accessible purchase paths"]
+    },
+    {
+      "id": "creative-studio",
+      "siteType": "creative",
+      "label": "Creative Studio",
+      "description": "Creative agencies, designers, photographers and portfolios.",
+      "defaultArtDirections": ["studio-journal", "bold-play", "minimal-canvas"],
+      "pageTypes": ["home", "work", "about", "contact"],
+      "visualPrinciples": ["distinctive portfolio grid", "intentional asymmetry", "expressive image crops", "memorable typography"]
+    }
+  ]
+}

@@ -1,0 +1,33 @@
+---
+const { section, headingTag: Heading, title, uid } = Astro.props;
+const { content } = section;
+const views = content.items.filter((item) => item.image && item.title);
+---
+<section id={content.anchor} class="case-study" aria-labelledby={uid + '-title'}>
+  <buyersite-tabs class="case-layout" aria-label={content.tabsLabel || title}>
+    <header class="case-intro">
+      {content.eyebrow && <p class="case-label">{content.eyebrow}</p>}
+      <Heading id={uid + '-title'}>{title}</Heading>
+      {content.body && <p class="case-intro-copy">{content.body}</p>}
+      {content.ctaLabel && content.ctaHref && (
+        <a class="case-link" href={content.ctaHref}>{content.ctaLabel}<span aria-hidden="true">↘</span></a>
+      )}
+    </header>
+    <div class="case-index" data-tabs data-orientation="vertical" hidden>
+      {views.map((view, index) => (
+        <button type="button" id={uid + '-tab-' + index} data-tab>
+          <span aria-hidden="true">{String(index + 1).padStart(2, '0')}</span>
+          <span>{view.title}</span>
+        </button>
+      ))}
+    </div>
+    <div class="case-views">
+      {views.map((view, index) => (
+        <figure class="case-view" id={uid + '-view-' + index} data-tab-panel>
+          <img src={view.image} alt={view.imageAlt ?? ''} loading={index === 0 ? 'eager' : 'lazy'} fetchpriority={index === 0 ? 'high' : 'auto'} />
+          {view.body && <figcaption>{view.body}</figcaption>}
+        </figure>
+      ))}
+    </div>
+  </buyersite-tabs>
+</section>

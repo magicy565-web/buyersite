@@ -1,0 +1,8 @@
+---
+const { heading, eyebrow, body } = Astro.props;
+---
+{(heading || eyebrow || body) && <header class="section-heading">
+  {eyebrow && <p class="eyebrow">{eyebrow}</p>}
+  {heading && <h2>{heading}</h2>}
+  {body && <p class="section-description">{body}</p>}
+</header>}

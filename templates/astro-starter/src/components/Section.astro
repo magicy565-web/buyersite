@@ -1,0 +1,154 @@
+---
+import SectionHeading from './SectionHeading.astro';
+import FeatureTabs from './FeatureTabs.astro';
+import Gallery from './Gallery.astro';
+import CaseStudyHero from './CaseStudyHero.astro';
+const { section, primaryHeading = false, pageTitle, uid } = Astro.props;
+const { component, variant, content } = section;
+const items = content.items ?? [];
+const isHero = component.startsWith('hero-');
+const isFooter = component === 'footer-minimal' || component === 'footer-columns';
+const isGrid = ['feature-grid', 'bento-grid', 'project-grid', 'product-showcase'].includes(component);
+const categories = isGrid || component === 'article-list' ? [...new Set(items.map((item) => item.category).filter(Boolean))] : [];
+const filterable = categories.length > 0;
+const ContentWrapper = filterable ? 'buyersite-filter' : 'div';
+const interactiveHero = isHero && variant === 'interactive' && items.length > 0;
+const caseStudy = component === 'hero-fullscreen' && variant === 'case-study' && items.filter((item) => item.image && item.title).length > 1;
+const HeroHeading = primaryHeading ? 'h1' : 'h2';
+const isLead = primaryHeading && isHero;
+const hasCta = content.ctaHref && content.ctaLabel;
+const hasContact = component === 'contact-form' && content.formAction;
+---
+{caseStudy && <CaseStudyHero section={section} headingTag={HeroHeading} title={content.heading || pageTitle} uid={uid} />}
+
+{isHero && !caseStudy && (
+  <section id={content.anchor} class:list={['hero', component, 'variant-' + variant, { 'has-image': content.image && !interactiveHero, 'hero-interactive': interactiveHero }]}>
+    <div class="hero-copy">
+      {content.eyebrow && <p class="eyebrow">{content.eyebrow}</p>}
+      <HeroHeading>{content.heading || pageTitle}</HeroHeading>
+      {content.body && <p class="lede">{content.body}</p>}
+      {hasCta && <a class="button" href={content.ctaHref}>{content.ctaLabel}</a>}
+    </div>
+    {interactiveHero ? <FeatureTabs items={items} label={content.tabsLabel || 'Explore features'} uid={uid} /> : (
+      <div class="hero-media" aria-hidden={content.image ? undefined : 'true'}>
+        {content.image && <img src={content.image} alt={content.imageAlt ?? ''} loading={isLead ? 'eager' : 'lazy'} />}
+      </div>
+    )}
+  </section>
+)}
+
+{isFooter && (
+  <footer id={content.anchor} class:list={['site-footer', component]}>
+    <div class="footer-brand">
+      <a class="brand" href="/">{content.heading || Astro.props.siteName}</a>
+      {content.body && <p>{content.body}</p>}
+    </div>
+    {items.length > 0 && (
+      <nav class="footer-nav" aria-label="Footer navigation">
+        {component === 'footer-columns' ? items.map((group) => (
+          <div>
+            {group.title && <h2>{group.title}</h2>}
+            {(group.links ?? [group]).filter((link) => link.href && link.title).map((link) => (
+              <a href={link.href}>{link.title}</a>
+            ))}
+          </div>
+        )) : items.filter((link) => link.href && link.title).map((link) => (
+          <a href={link.href}>{link.title}</a>
+        ))}
+      </nav>
+    )}
+  </footer>
+)}
+
+{!isHero && !isFooter && (
+  <section id={content.anchor} class:list={['section-shell', component, 'variant-' + variant, { 'conversion-panel': component === 'cta-panel' || component === 'contact-form' }]}>
+    <SectionHeading heading={content.heading} eyebrow={content.eyebrow} body={content.body} />
+    <ContentWrapper>
+    {filterable && <div class="filter-controls" data-filter-controls hidden>
+      <div class="filter-options" role="group" aria-label={content.filterLabel || 'Filter results'}>
+        <button type="button" data-filter="" aria-pressed="true">All</button>
+        {categories.map((category) => <button type="button" data-filter={category} aria-pressed="false">{category}</button>)}
+      </div>
+      <p class="filter-status" data-filter-status aria-live="polite"></p>
+    </div>}
+    {component === 'intro-statement' && items.length > 0 && (
+      <ul class="intro-list">{items.map((item) => <li><strong>{item.title}</strong>{item.body && <p>{item.body}</p>}</li>)}</ul>
+    )}
+
+    {isGrid && <div class="grid-items">
+      {items.map((item) => <article class="grid-item" data-category={item.category || ''}>
+        {item.image && <img src={item.image} alt={item.imageAlt ?? ''} loading="lazy" />}
+        <div class="item-copy">
+          {item.label && <p class="eyebrow">{item.label}</p>}
+          {item.title && <h3>{item.href ? <a href={item.href}>{item.title}</a> : item.title}</h3>}
+          {component === 'product-showcase' && item.price && <p class="price">{item.price}</p>}
+          {item.body && <p>{item.body}</p>}
+        </div>
+      </article>)}
+    </div>}
+
+    {component === 'image-gallery' && <Gallery images={items.filter((item) => item.image)} />}
+
+    {component === 'testimonial' && content.quote && <figure class="quotation">
+      <blockquote><p>{content.quote}</p></blockquote>
+      {content.author && <figcaption>{content.author}{content.role && ' · ' + content.role}</figcaption>}
+    </figure>}
+
+    {component === 'pricing-table' && <div class="pricing-grid">
+      {items.map((item) => <article class:list={['price-card', { featured: item.featured === true }]}>
+        {item.label && <p class="eyebrow">{item.label}</p>}
+        <h3>{item.title}</h3>
+        {item.price && <p class="price">{item.price}</p>}
+        {item.body && <p>{item.body}</p>}
+        {item.ctaHref && <a class="button" href={item.ctaHref}>{item.ctaLabel || item.title}</a>}
+      </article>)}
+    </div>}
+
+    {component === 'feature-alternating' && items.map((item, index) => <article class:list={['alternating-row', { reverse: index % 2 === 1, 'has-image': item.image }]}>
+      <div class="alternating-copy">
+        {item.label && <p class="eyebrow">{item.label}</p>}
+        <h3>{item.href ? <a href={item.href}>{item.title}</a> : item.title}</h3>
+        {item.body && <p>{item.body}</p>}
+      </div>
+      {item.image && <img src={item.image} alt={item.imageAlt ?? ''} loading="lazy" />}
+    </article>)}
+
+    {component === 'logo-wall' && <ul class="logos">
+      {items.map((item) => <li>{item.image ? <img src={item.image} alt={item.imageAlt || item.title || ''} loading="lazy" /> : item.title}</li>)}
+    </ul>}
+
+    {component === 'faq-list' && items.map((item) => <details>
+      <summary>{item.title}</summary>
+      {item.body && <p>{item.body}</p>}
+    </details>)}
+
+    {component === 'metrics-band' && <dl class="metrics">
+      {items.map((item) => <div><dt>{item.title}</dt><dd>{item.value}</dd></div>)}
+    </dl>}
+
+    {component === 'process-steps' && <ol class="steps">
+      {items.map((item) => <li><h3>{item.title}</h3>{item.body && <p>{item.body}</p>}</li>)}
+    </ol>}
+
+    {component === 'article-list' && <ul class="articles">
+      {items.map((item) => <li data-category={item.category || ''}><article>
+        {item.image && <img src={item.image} alt={item.imageAlt ?? ''} loading="lazy" />}
+        <div>
+          {item.label && <p class="eyebrow">{item.label}</p>}
+          <h3>{item.href ? <a href={item.href}>{item.title}</a> : item.title}</h3>
+          {item.body && <p>{item.body}</p>}
+        </div>
+      </article></li>)}
+    </ul>}
+
+    {hasContact && <form method="post" action={content.formAction} class="contact-fields">
+      <label>Name<input name="name" autocomplete="name" required maxlength="120" /></label>
+      <label>Email<input type="email" name="email" autocomplete="email" required maxlength="254" /></label>
+      <label class="message">Message<textarea name="message" rows="5" required maxlength="4000"></textarea></label>
+      <button class="button" type="submit">{content.submitLabel || 'Send message'}</button>
+    </form>}
+
+    {hasCta && <a class="button" href={content.ctaHref}>{content.ctaLabel}</a>}
+    </ContentWrapper>
+  </section>
+)}

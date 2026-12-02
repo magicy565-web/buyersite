@@ -1,0 +1,10 @@
+---
+import Base from '../layouts/Base.astro';
+import project from '../data/site-project.json';
+---
+<Base title="Page not found" siteName={project.name} siteType={project.siteType} pages={project.pages}>
+  <section class="section-shell page-heading">
+    <h1>Page not found</h1>
+    <a class="button" href="/">Back to home</a>
+  </section>
+</Base>

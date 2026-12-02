@@ -1,36 +1,24 @@
 {
-  "name": "buyer-magazine-site",
+  "name": "buyersite",
   "type": "module",
   "version": "0.2.0",
   "private": true,
-  "description": "Independent evidence-led buyer magazine pilot",
+  "description": "Visual-first AI-native Astro website builder and MCP",
   "engines": {
     "node": ">=22.12.0"
   },
   "scripts": {
-    "dev": "node scripts/dev-server.mjs",
-    "build": "astro build && node scripts/finalize-site.mjs",
-    "preview": "node scripts/dev-server.mjs",
+    "dev": "astro dev",
+    "build": "astro build",
+    "preview": "astro preview",
     "check": "astro check",
-    "check:contrast": "node scripts/check-contrast.mjs",
-    "check:editorial": "node scripts/check-editorial-profiles.mjs",
     "lint": "eslint .",
     "format": "prettier --write .",
-    "prepare:media": "node scripts/prepare-media.mjs",
-    "validate:content": "node scripts/validate-content.mjs",
-    "prebuild": "pnpm prepare:media && pnpm validate:content && pnpm check:editorial",
-    "verify:output": "node scripts/verify-output.mjs",
-    "test:browser": "playwright test",
-    "site:from-enterprise": "node site-builder/from-enterprise.mjs",
-    "site:from-snapshots": "node site-builder/build.mjs",
-    "site:worker": "node site-builder/worker.mjs",
+    "test:visual-engine": "node --test visual-engine/*.test.mjs",
     "test:site-builder": "node --test site-builder/*.test.mjs",
-    "accept:site-worker": "node site-builder/worker-acceptance.mjs",
-    "accept:site-builder": "node site-builder/acceptance.mjs",
-    "dev:astro": "astro dev",
-    "test:runtime": "node --test runtime/*.test.mjs",
-    "test:knowledge": "node --test scripts/public-knowledge.test.mjs",
-    "check:release": "node scripts/check-release.mjs"
+    "test:mcp": "node --test mcp/*.test.mjs",
+    "test:browser": "playwright test",
+    "mcp": "node mcp/server.mjs"
   },
   "dependencies": {
     "@assistant-ui/react": "0.15.36",
@@ -39,6 +27,7 @@
     "@astrojs/rss": "4.0.19",
     "@astrojs/sitemap": "3.7.4",
     "@iconify-json/lucide": "1.2.132",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@tailwindcss/vite": "4.3.3",
     "ajv": "8.20.0",
     "ajv-formats": "3.0.1",
@@ -49,7 +38,8 @@
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "sharp": "0.35.4",
-    "tailwindcss": "4.3.3"
+    "tailwindcss": "4.3.3",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@astrojs/check": "0.9.10",

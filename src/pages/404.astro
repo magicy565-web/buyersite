@@ -1,17 +1,19 @@
 ---
 import Base from '../layouts/Base.astro';
-import { site } from '../config';
-import { t } from '../i18n';
-
-const ui = t(Astro.currentLocale ?? site.locale);
 ---
-
-<Base title={ui.notFound} noindex>
-  <div class="mx-auto max-w-content px-4 py-24">
-    <h1 class="text-3xl font-bold">{ui.notFound}</h1>
-    <p class="mt-4 text-muted">{ui.notFoundLine}</p>
-    <p class="mt-4">
-      <a href="/">{ui.backHome}</a>
-    </p>
-  </div>
+<Base title="Page not found">
+  <section class="not-found">
+    <p class="eyebrow">404 / NOT FOUND</p>
+    <h1>This page<br/><em>isn't here.</em></h1>
+    <p>The page may have moved, or the address may be incorrect.</p>
+    <a href="/">Return to Buyersite <span aria-hidden="true">↗</span></a>
+  </section>
 </Base>
+<style>
+.not-found{min-height:65vh;display:flex;flex-direction:column;justify-content:center;align-items:flex-start;max-width:900px;margin:auto;padding:6rem 2rem}
+.eyebrow{font:600 .7rem var(--font-heading,Arial,sans-serif);letter-spacing:.16em;color:#718078}
+h1{font:600 clamp(4rem,10vw,8rem)/.9 var(--font-heading,Arial,sans-serif);letter-spacing:-.09em;color:#20332c;margin:2rem 0}
+h1 em{font:400 1em var(--font-body,Georgia,serif);color:#b66e51}
+.not-found>p:not(.eyebrow){color:#68756e;line-height:1.7}
+a{margin-top:1.5rem;background:#24594b;color:white;padding:1rem 1.25rem;text-decoration:none;font:600 .85rem var(--font-heading,Arial,sans-serif)}
+</style>
