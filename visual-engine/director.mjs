@@ -4,6 +4,9 @@ const HEX = /^#[0-9a-f]{6}$/i;
 const LENGTH = /^[0-9.]+(px|rem|em)$/;
 const SLUG = /^[a-z][a-z0-9-]{1,48}$/;
 const GRIDS = new Set(['editorial', 'bento', 'asymmetric', 'commerce', 'portfolio', 'saas']);
+const SHADOW = /^[0-9.]+px\\s+[0-9.]+px\\s+[0-9.]+px(?:\\s+[0-9.]+px)?\\s+rgba?\\([0-9.,%\\s]+\\)$/;
+const BORDER = /^[0-9.]+px\\s+(?:solid|dashed)\\s+#[0-9a-f]{6}$/i;
+const FONT = /^[a-zA-Z0-9 ,'-]{1,100}$/;
 
 const fail = (message) => { throw new TypeError('INVALID_DESIGN_SYSTEM: ' + message); };
 const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
