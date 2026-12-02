@@ -9,7 +9,7 @@ const valid = {
     colors: { canvas: '#f5f2ec', ink: '#1e2524', brand: '#315a50', accent: '#c36d4b', muted: '#777b75' },
     spacing: { xs: '0.25rem', sm: '0.5rem', md: '1rem', lg: '2rem' },
     radii: { sm: '0.25rem', md: '0.75rem', lg: '1.5rem' },
-    shadows: { soft: '0 8px 24px rgba(0,0,0,.08)', raised: '0 20px 60px rgba(0,0,0,.12)' },
+    shadows: { soft: '0px 8px 24px rgba(0,0,0,.08)', raised: '0px 20px 60px rgba(0,0,0,.12)' },
     borders: { subtle: '1px solid #ddd8cf', strong: '2px solid #1e2524' }
   },
   type: { display: 'Editorial Display', heading: 'Grotesk', body: 'Serif', label: 'Mono', scale: ['0.75rem', '0.875rem', '1rem', '1.25rem', '1.75rem', '2.5rem'] },
