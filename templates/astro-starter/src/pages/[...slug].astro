@@ -1,0 +1,20 @@
+---
+import Base from '../layouts/Base.astro';
+import Section from '../components/Section.astro';
+import project from '../data/site-project.json';
+
+export function getStaticPaths() {
+  return project.pages.map((page) => ({
+    params: { slug: page.path === '/' ? undefined : page.path.replace(/^\\/+|\\/+$/g, '') },
+    props: { page }
+  }));
+}
+
+const { page } = Astro.props;
+---
+<Base title={page.title} description={page.purpose} siteName={project.name}>
+  <Fragment slot="navigation">
+    {project.pages.filter((item) => item.path !== '/').slice(0, 5).map((item) => <a href={item.path}>{item.title}</a>)}
+  </Fragment>
+  {page.sections.map((section) => <Section section={section} />)}
+</Base>
