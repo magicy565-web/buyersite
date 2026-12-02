@@ -1,9 +1,9 @@
 {
-  "name": "buyer-magazine-site",
+  "name": "buyersite",
   "type": "module",
   "version": "0.2.0",
   "private": true,
-  "description": "Independent evidence-led buyer magazine pilot",
+  "description": "Visual-first AI-native Astro website builder and MCP",
   "engines": {
     "node": ">=22.12.0"
   },
@@ -30,7 +30,8 @@
     "dev:astro": "astro dev",
     "test:runtime": "node --test runtime/*.test.mjs",
     "test:knowledge": "node --test scripts/public-knowledge.test.mjs",
-    "check:release": "node scripts/check-release.mjs"
+    "check:release": "node scripts/check-release.mjs",
+    "test:visual-engine": "node --test visual-engine/*.test.mjs"
   },
   "dependencies": {
     "@assistant-ui/react": "0.15.36",
