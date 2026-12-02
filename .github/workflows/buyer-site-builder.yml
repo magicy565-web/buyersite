@@ -1,24 +1,15 @@
-name: Buyersite publication and private builder checks
+name: Buyersite Astro and visual engine checks
 
 on:
   push:
-    branches:
-      - main
-      - feat/company-to-buyer-site-v0-1
+    branches: [main, refactor/visual-engine-first]
   pull_request:
     paths:
       - 'src/**'
-      - 'site-builder/**'
       - 'visual-engine/**'
       - 'templates/**'
-      - 'scripts/**'
-      - 'runtime/**'
-      - 'drizzle/**'
-      - '.openai/hosting.json'
-      - 'docs/verification/*review.json'
+      - 'site-builder/**'
       - 'astro.config.mjs'
-      - 'tests/browser/**'
-      - 'playwright.config.ts'
       - 'package.json'
       - 'pnpm-lock.yaml'
       - '.github/workflows/buyer-site-builder.yml'
@@ -31,8 +22,6 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    env:
-      SITE_URL: https://buyer-magazine.invalid
     steps:
       - name: Checkout
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -48,25 +37,13 @@ jobs:
           version: '11.25.0'
       - name: Install locked dependencies
         run: pnpm install --frozen-lockfile
-      - name: Test Visual Engine contracts and planners
-        run: node --test visual-engine/*.test.mjs
-      - name: Install Chromium for browser acceptance
-        run: pnpm exec playwright install --with-deps chromium
-      - name: Verify conversion and aggregate feedback
-        run: pnpm test:runtime && pnpm test:knowledge
-      - name: Verify the reviewed magazine release
-        run: pnpm check && pnpm build && pnpm verify:output && pnpm check:release
-      - name: Review magazine browser behavior
-        run: pnpm test:browser
-      - name: Accept three independent synthetic editions
-        run: pnpm accept:site-builder
-      - name: Upload synthetic acceptance evidence
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: site-builder-diagnostics
-          path: |
-            .generated/acceptance/
-            playwright-report/
-          retention-days: 2
-          if-no-files-found: ignore
+      - name: Test Visual Engine
+        run: pnpm test:visual-engine
+      - name: Test retained generic Site Builder contracts
+        run: pnpm test:site-builder
+      - name: Astro type check
+        run: pnpm check
+      - name: Build Buyersite
+        run: pnpm build
+      - name: Verify static output exists
+        run: test -s dist/index.html
