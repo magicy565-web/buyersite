@@ -1,0 +1,20 @@
+{
+  "name": "@buyersite/mcp",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Independent Buyer Site MCP: public knowledge and private builder adapters",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "start:public": "node public.mjs",
+    "start:operator": "node operator.mjs",
+    "test:unit": "node --test test/core.test.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.26.0",
+    "zod": "3.25.76"
+  }
+}
