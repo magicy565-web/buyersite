@@ -37,3 +37,20 @@ h1,h2,h3{font-family:var(--font-heading,Arial,sans-serif);text-wrap:balance}
 .steps{display:grid;grid-template-columns:repeat(3,1fr);gap:2rem}.steps article{border-top:1px solid var(--color-muted,#d5d5ce);padding-top:1rem}.steps span{font:.7rem var(--font-label,Arial,sans-serif);color:var(--color-accent,#b66e51)}.steps h3{font-size:1.4rem}.steps p{color:var(--color-muted,#66736b);line-height:1.6}
 @media(max-width:760px){.site-header{height:72px}nav{gap:.75rem}nav a{font-size:.72rem}.hero{grid-template-columns:1fr;gap:2rem;padding-top:4rem}.hero h1{font-size:clamp(3.5rem,15vw,5rem)}.hero-media{height:55vw;min-height:260px}.intro-statement{grid-template-columns:1fr;gap:1.5rem}.grid-items{grid-template-columns:1fr 1fr}.grid-bento .grid-item:nth-child(3n+1){grid-row:auto}.grid-bento .grid-item:nth-child(3n+1) img{aspect-ratio:4/3}.gallery{grid-template-columns:1fr 1fr}.metrics{grid-template-columns:1fr 1fr}.steps{grid-template-columns:1fr}.site-footer{flex-direction:column;gap:.5rem}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+
+.pricing-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1rem;margin-top:2rem}
+.price-card{border:1px solid var(--color-muted,#d5d5ce);padding:clamp(1.25rem,3vw,2.5rem);display:flex;flex-direction:column;align-items:flex-start}
+.price-card h3{font-size:1.5rem;letter-spacing:-.05em;margin:.5rem 0}
+.price-card .price{font:600 clamp(2rem,4vw,3.5rem)/1 var(--font-heading,Arial,sans-serif);letter-spacing:-.08em;margin:.5rem 0}
+.price-card>p:not(.eyebrow):not(.price){color:var(--color-muted,#66736b);line-height:1.7}
+.price-card .button{margin-top:auto}
+.alternating-row{display:grid;grid-template-columns:.8fr 1.2fr;gap:clamp(2rem,6vw,6rem);align-items:center;padding:3rem 0;border-top:1px solid var(--color-muted,#d5d5ce)}
+.alternating-row.reverse{grid-template-columns:1.2fr .8fr}
+.alternating-row.reverse .alternating-copy{order:2}
+.alternating-row.reverse img{order:1}
+.alternating-row img{aspect-ratio:5/4;max-height:520px}
+.alternating-copy h3{font-size:clamp(2rem,4vw,3.5rem);letter-spacing:-.07em;margin:.75rem 0}
+.alternating-copy p{max-width:32rem;line-height:1.75;color:var(--color-muted,#66736b)}
+.logo-wall>div{display:grid;grid-template-columns:repeat(5,1fr);gap:1rem;align-items:center;text-align:center;margin-top:2rem}
+.logo-wall span{font:600 .9rem var(--font-heading,Arial,sans-serif);letter-spacing:-.04em;color:var(--color-muted,#66736b);padding:1.5rem .5rem;border-block:1px solid var(--color-muted,#d5d5ce)}
+@media(max-width:760px){.pricing-grid{grid-template-columns:1fr}.alternating-row,.alternating-row.reverse{grid-template-columns:1fr;gap:1.5rem}.alternating-row.reverse .alternating-copy,.alternating-row.reverse img{order:initial}.logo-wall>div{grid-template-columns:repeat(2,1fr)}}
