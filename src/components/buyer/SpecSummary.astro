@@ -38,6 +38,7 @@ const ui = t(Astro.currentLocale ?? site.locale);
     )}
   </div>
   <div class="buyer-summary-actions">
+    {site.enquiriesEnabled && brief && <button type="button" class="buyer-action editorial-enquiry-link" data-assistant-open data-assistant-intent="buy">{ui.sourceThis}</button>}
     <a class="buyer-action editorial-enquiry-link" href={buyerEnquiryHref(brief)} data-buyer-context={brief?.page_path}>{ui.prepareEnquiry}</a>
     <a class="editorial-text-link" href="#buyer-questions">{ui.editorial.jumpQuestions}</a>
   </div>

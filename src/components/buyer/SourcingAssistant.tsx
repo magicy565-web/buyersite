@@ -1,12 +1,9 @@
-import { useEffect, useMemo, useRef, useState, type SubmitEvent } from 'react';
-import {
-  AuiIf, AssistantRuntimeProvider, ComposerPrimitive, ErrorPrimitive,
-  MessagePrimitive, ThreadPrimitive, useAuiState, useLocalRuntime, type ChatModelAdapter,
-} from '@assistant-ui/react';
+import { useEffect, useRef, useState, type SubmitEvent } from 'react';
 import { conversion as copy } from '../../i18n/conversion';
 import { sourcing as desk } from '../../i18n/sourcing';
 import type { BuyerBrief } from '../../lib/buyer-brief';
 import { saveBriefHandoff } from '../../lib/buyer-journey.mjs';
+import CaseAgent from './CaseAgent';
 
 type Props = { siteSlug: string; guideHref: string; enabled: boolean; briefs: BuyerBrief[]; initialPath: string };
 const pathKey = (path: string) => path.replace(/\/+$/, '') || '/';
@@ -63,70 +60,6 @@ function SourceGuide({ siteSlug, brief, onUseArticle }: { siteSlug: string; brie
         </>}
       </div>}
     </section>
-  );
-}
-
-function ConversationMessage() {
-  const isUser = useAuiState((state) => state.message.role === 'user');
-  return (
-    <MessagePrimitive.Root className={isUser ? 'sourcing-message sourcing-message-user' : 'sourcing-message'}>
-      <p className="sourcing-message-label">{isUser ? copy.assistantYou : copy.assistantLabel}</p>
-      <MessagePrimitive.Parts />
-      <MessagePrimitive.Error>
-        <ErrorPrimitive.Root className="conversion-error"><ErrorPrimitive.Message /></ErrorPrimitive.Root>
-      </MessagePrimitive.Error>
-    </MessagePrimitive.Root>
-  );
-}
-
-function ConnectedThread({ pagePath }: { pagePath: string }) {
-  const session = useRef<string | null>(null);
-  const adapter = useMemo<ChatModelAdapter>(() => ({
-    async run({ messages, abortSignal }) {
-      const last = [...messages].reverse().find((message) => message.role === 'user');
-      const question = last?.content.filter((part) => part.type === 'text').map((part) => part.text).join('\n').trim();
-      if (!question) throw new Error(copy.assistantMissingQuestion);
-      let response: Response;
-      try {
-        response = await fetch('/api/buyer/assistant', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', ...(session.current ? { 'X-Buyer-Session': session.current } : {}) },
-          credentials: 'same-origin',
-          signal: AbortSignal.any([abortSignal, AbortSignal.timeout(25_000)]),
-          body: JSON.stringify({ message: question, page_path: pagePath, locale: document.documentElement.lang || 'en' }),
-        });
-      } catch (error) {
-        if (abortSignal.aborted) throw error;
-        throw new Error(copy.assistantError);
-      }
-      const data = await response.json();
-      if (response.status === 401) { session.current = null; throw new Error(copy.assistantNewSession); }
-      if (!response.ok || typeof data.answer !== 'string' || typeof data.session_id !== 'string') {
-        throw new Error(typeof data.error?.message === 'string' ? data.error.message : copy.assistantError);
-      }
-      session.current = data.session_id;
-      return { content: [{ type: 'text', text: data.answer }] };
-    },
-  }), [pagePath]);
-  const runtime = useLocalRuntime(adapter);
-  return (
-    <AssistantRuntimeProvider runtime={runtime}>
-      <ThreadPrimitive.Root className="sourcing-thread">
-        <ThreadPrimitive.Viewport className="sourcing-transcript" role="log" aria-live="polite" aria-label={copy.assistantTitle}>
-          <AuiIf condition={(state) => state.thread.isEmpty}><p className="sourcing-empty">{copy.assistantEmpty}</p></AuiIf>
-          <ThreadPrimitive.Messages>{() => <ConversationMessage />}</ThreadPrimitive.Messages>
-          <AuiIf condition={(state) => state.thread.isRunning}><p className="conversion-note" role="status">{copy.assistantLoading}</p></AuiIf>
-        </ThreadPrimitive.Viewport>
-        <ComposerPrimitive.Root className="sourcing-composer">
-          <label htmlFor="assistant-question">{copy.assistantQuestion}</label>
-          <ComposerPrimitive.Input id="assistant-question" className="conversion-input" placeholder={copy.assistantPlaceholder} maxLength={2000} rows={3} submitMode="ctrlEnter" />
-          <div className="conversion-actions">
-            <ComposerPrimitive.Send className="conversion-submit">{copy.assistantSend}</ComposerPrimitive.Send>
-            <AuiIf condition={(state) => state.thread.isRunning}><ComposerPrimitive.Cancel className="conversion-secondary">{copy.assistantStop}</ComposerPrimitive.Cancel></AuiIf>
-          </div>
-        </ComposerPrimitive.Root>
-      </ThreadPrimitive.Root>
-    </AssistantRuntimeProvider>
   );
 }
 
@@ -194,10 +127,17 @@ export default function SourcingAssistant({ siteSlug, guideHref, enabled, briefs
       .catch(() => { if (!controller.signal.aborted) setStatus('source-guide'); });
     return () => controller.abort();
   }, [enabled, siteSlug]);
+  if (status === 'connected') {
+    return (
+      <div className="sourcing-assistant" data-assistant-mode="connected">
+        <CaseAgent siteSlug={siteSlug} briefs={briefs} activePath={activePath} currentPath={initialPath} guideHref={guideHref} onSelectContext={selectContext} />
+      </div>
+    );
+  }
   return (
-    <div className="sourcing-assistant" data-assistant-mode={status}>
+    <div className="sourcing-assistant sourcing-fallback" data-assistant-mode={status}>
       <p id="assistant-status" className="conversion-note" role="status">
-        {status === 'checking' ? copy.assistantChecking : status === 'connected' ? copy.assistantConnected : desk.factsReady}
+        {status === 'checking' ? copy.assistantChecking : desk.factsReady}
       </p>
       {briefs.length > 0 && <div className="sourcing-context">
         <label htmlFor="sourcing-reading">{desk.context}</label>
@@ -207,7 +147,6 @@ export default function SourcingAssistant({ siteSlug, guideHref, enabled, briefs
         </select>
         <p className="conversion-note">{desk.contextHint}</p>
       </div>}
-      {status === 'connected' && <ConnectedThread key={activePath} pagePath={brief?.page_path ?? '/'} />}
       {status === 'source-guide' && sourceGuide && <SourceGuide key={activePath} siteSlug={siteSlug} brief={brief} onUseArticle={selectContext} />}
       {brief && <>
         <details className="sourcing-unknowns"><summary>{desk.questions}</summary>

@@ -19,7 +19,8 @@ export async function releaseFingerprint(){
   return createHash('sha256').update(JSON.stringify({rows,settings})).digest('hex');
 }
 export async function assertPublicRelease(){
-  if(process.env.BUYERSITE_BUILD_ROOT)return;
+  // Private previews are noindex and never a public release, so the editorial review does not apply.
+  if(process.env.BUYERSITE_BUILD_ROOT||process.env.BUYERSITE_PRIVATE_PREVIEW==='1')return;
   const settings=JSON.parse(await readFile('src/data/publication.json','utf8'));
   if(settings.mode!=='public')return;
   await verifyPublicationMedia();

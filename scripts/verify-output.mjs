@@ -5,7 +5,7 @@ import { join } from 'node:path';
 const edition = process.env.BUYERSITE_BUILD_ROOT;
 const outputRoot=edition?'dist':'dist/client';
 const publication=JSON.parse(await readFile('src/data/publication.json','utf8'));
-const privatePreview=Boolean(edition)||publication.mode!=='public';
+const privatePreview=Boolean(edition)||publication.mode!=='public'||process.env.BUYERSITE_PRIVATE_PREVIEW==='1';
 const pages = JSON.parse(
   await readFile(edition ? join(edition, 'pages.json') : '.generated/pages.json', 'utf8'),
 );

@@ -1,5 +1,6 @@
 import { buildSourceGuideReply } from './source-guide.mjs';
 import { findPublishedContext, normalizeKnownPath, sanitizeCampaign } from '../src/lib/buyer-journey.mjs';
+import { ContractError, cleanCase, cleanChatExtras, cleanDraft, cleanState } from './agent-contract.mjs';
 
 /**
  * Same-origin conversion adapter for the static magazine.
@@ -194,7 +195,9 @@ function sourcingBase(env) {
   if (typeof env.BUYERSITE_SOURCING_TOKEN !== 'string' || env.BUYERSITE_SOURCING_TOKEN.length < 16) return null;
   try {
     const url = new URL(env.BUYERSITE_SOURCING_URL);
-    if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) return null;
+    // Plain HTTP is accepted only for a loopback agent, and only when the local preview opts in.
+    const loopback = env.BUYERSITE_ALLOW_LOCAL_SOURCING === '1' && url.protocol === 'http:' && ['127.0.0.1', 'localhost'].includes(url.hostname);
+    if ((url.protocol !== 'https:' && !loopback) || url.username || url.password || url.search || url.hash) return null;
     return url;
   } catch { return null; }
 }
@@ -315,19 +318,37 @@ async function ownerEnquiries(request, env, config, id) {
   throw new HttpError(405, 'METHOD_NOT_ALLOWED', 'This method is not supported.');
 }
 
-async function upstreamJson(url, env, body, extraHeaders, fetchFn) {
+// Refusals the agent may report to the buyer. Wording is ours; the upstream only picks the code.
+const AGENT_REFUSALS = {
+  DRAFT_SUPERSEDED: [409, 'A newer draft replaced this one. Review the latest draft.'],
+  DRAFT_EXPIRED: [410, 'This draft expired. Describe the request again.'],
+  DRAFT_CHANGED: [409, 'The draft changed. Review it before continuing.'],
+  DRAFT_NOT_EDITABLE: [409, 'This draft can no longer be edited.'],
+  DRAFT_NOT_FOUND: [404, 'The draft was not found.'],
+  CASE_NOT_FOUND: [404, 'The case was not found.'],
+  CONFIRMATION_IN_PROGRESS: [409, 'This request is already being created.'],
+  INVALID_FIELD: [422, 'Check the quantity, unit and destination.'],
+};
+
+async function upstreamJson(url, env, body, extraHeaders, fetchFn, method = 'POST') {
   const response = await fetchFn(url, {
-    method: 'POST',
+    method,
     redirect: 'error',
     signal: AbortSignal.timeout(20_000),
     headers: {
       Authorization: `Bearer ${env.BUYERSITE_SOURCING_TOKEN}`,
-      'Content-Type': 'application/json',
+      ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
       ...extraHeaders,
     },
-    body: JSON.stringify(body),
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
-  if (!response.ok) throw new HttpError(502, 'SOURCING_UNAVAILABLE', 'The sourcing service could not answer. Your enquiry has not been sent.');
+  if (!response.ok) {
+    let code = '';
+    try { code = (await boundedJson(response, MAX_UPSTREAM)).error?.code ?? ''; } catch { /* Unsupported error body. */ }
+    if (response.status === 401 && code === 'SESSION_EXPIRED') throw new HttpError(401, 'SESSION_EXPIRED', 'This conversation expired. Send the question again to start a new one.');
+    if (Object.hasOwn(AGENT_REFUSALS, code)) throw new HttpError(AGENT_REFUSALS[code][0], code, AGENT_REFUSALS[code][1]);
+    throw new HttpError(502, 'SOURCING_UNAVAILABLE', 'The sourcing service could not answer. Your enquiry has not been sent.');
+  }
   try { return await boundedJson(response, MAX_UPSTREAM); }
   catch { throw new HttpError(502, 'INVALID_SOURCING_RESPONSE', 'The sourcing service returned an unsupported response.'); }
 }
@@ -383,7 +404,89 @@ async function answerQuestion(request, env, config, fetchFn) {
   if (typeof result.answer !== 'string' || !result.answer.trim() || result.answer.length > 24_000) {
     throw new HttpError(502, 'INVALID_SOURCING_RESPONSE', 'The sourcing service returned an unsupported answer.');
   }
-  return json({ answer: result.answer, session_id: publicSession, mode: 'connected', supplier_sent: false });
+  let extras;
+  try { extras = cleanChatExtras(result); }
+  catch (error) { if (error instanceof ContractError) throw new HttpError(502, 'INVALID_SOURCING_RESPONSE', 'The sourcing service returned an unsupported answer.'); throw error; }
+  return json({ answer: result.answer, session_id: publicSession, mode: 'connected', supplier_sent: false, ...extras });
+}
+
+function sameSite(request) {
+  if (request.headers.get('sec-fetch-site') === 'cross-site') throw new HttpError(403, 'ORIGIN_REJECTED', 'Use this website to continue.');
+}
+
+/** Resolves the buyer's public session to its upstream session. The browser never learns the upstream id. */
+async function agentCall(request, env, config, fetchFn, { scope, limit, method, suffix, body }) {
+  if (method === 'GET') sameSite(request); else sameOrigin(request);
+  const base = sourcingBase(env);
+  if (!config.enquiriesEnabled || !base || !dbReady(env)) throw new HttpError(503, 'SOURCING_NOT_CONFIGURED', 'Live AI sourcing is not connected.');
+  const publicSession = request.headers.get('x-buyer-session') ?? '';
+  if (!UUID.test(publicSession)) throw new HttpError(401, 'SESSION_EXPIRED', 'Start a new conversation.');
+  await limitRequest(request, env, config, scope, limit, 600);
+  const record = await env.DB.prepare(`SELECT upstream_session_id FROM buyer_assistant_sessions
+    WHERE id = ? AND site_slug = ? AND expires_at > ?`).bind(publicSession, config.siteSlug, new Date().toISOString()).first();
+  if (!record) throw new HttpError(401, 'SESSION_EXPIRED', 'This conversation expired. Send the question again to start a new one.');
+  const url = new URL(`${base.pathname.replace(/\/$/, '')}/v1/public-sites/${config.siteSlug}${suffix}`, base.origin);
+  const headers = { 'X-Visitor-Session': record.upstream_session_id, 'X-Buyersite-Site': config.siteSlug };
+  if (body?.idempotencyKey) headers['Idempotency-Key'] = body.idempotencyKey;
+  return upstreamJson(url, env, body?.json, headers, fetchFn, method);
+}
+
+function cleaned(read, value) {
+  try { return read(value); }
+  catch (error) { if (error instanceof ContractError) throw new HttpError(502, 'INVALID_SOURCING_RESPONSE', 'The sourcing service returned an unsupported response.'); throw error; }
+}
+
+function draftEdit(body) {
+  const revision = body.revision;
+  if (!Number.isInteger(revision) || revision < 1 || revision > 10_000) throw new HttpError(400, 'INVALID_FIELD', 'Refresh the draft and try again.');
+  const input = body.fields;
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw new HttpError(400, 'INVALID_FIELD', 'Check the quantity, unit and destination.');
+  const fields = {};
+  for (const key of Object.keys(input)) {
+    if (!['quantity', 'unit', 'application', 'destination', 'sample_request'].includes(key)) throw new HttpError(400, 'INVALID_FIELD', 'Check the quantity, unit and destination.');
+  }
+  if (input.quantity !== undefined) {
+    if (typeof input.quantity !== 'number' || !(input.quantity > 0) || input.quantity > 1_000_000_000) throw new HttpError(400, 'INVALID_FIELD', 'Enter a quantity above zero.');
+    fields.quantity = input.quantity;
+  }
+  if (input.unit !== undefined) fields.unit = field(input.unit, 'unit', 10);
+  if (input.destination !== undefined) fields.destination = field(input.destination, 'destination', 120);
+  if (input.application !== undefined && input.application !== null) fields.application = field(input.application, 'use', 200, false);
+  if (input.sample_request !== undefined) {
+    if (typeof input.sample_request !== 'boolean') throw new HttpError(400, 'INVALID_FIELD', 'Check the sample choice.');
+    fields.sample_request = input.sample_request;
+  }
+  return { revision, fields };
+}
+
+async function agentState(request, env, config, fetchFn) {
+  const data = await agentCall(request, env, config, fetchFn, { scope: 'agent-read', limit: 120, method: 'GET', suffix: '/state' });
+  return json(cleaned(cleanState, data));
+}
+
+async function agentCase(request, env, config, fetchFn, id) {
+  if (!UUID.test(id)) throw new HttpError(404, 'CASE_NOT_FOUND', 'The case was not found.');
+  const data = await agentCall(request, env, config, fetchFn, { scope: 'agent-read', limit: 120, method: 'GET', suffix: `/cases/${id}` });
+  return json({ case: cleaned(cleanCase, data.case) });
+}
+
+async function agentEditDraft(request, env, config, fetchFn, id) {
+  if (!UUID.test(id)) throw new HttpError(404, 'DRAFT_NOT_FOUND', 'The draft was not found.');
+  sameOrigin(request);
+  const payload = draftEdit(await boundedJson(request, 2_048));
+  const data = await agentCall(request, env, config, fetchFn, { scope: 'agent-write', limit: 40, method: 'PATCH', suffix: `/drafts/${id}`, body: { json: payload } });
+  return json({ draft: cleaned(cleanDraft, data.draft) });
+}
+
+async function agentConfirmDraft(request, env, config, fetchFn, id) {
+  if (!UUID.test(id)) throw new HttpError(404, 'DRAFT_NOT_FOUND', 'The draft was not found.');
+  sameOrigin(request);
+  const idempotencyKey = request.headers.get('idempotency-key') ?? '';
+  if (!UUID.test(idempotencyKey)) throw new HttpError(400, 'INVALID_IDEMPOTENCY_KEY', 'Refresh the page before trying again.');
+  const input = await boundedJson(request, 512);
+  if (!Number.isInteger(input.revision) || input.revision < 1 || input.revision > 10_000 || Object.keys(input).length !== 1) throw new HttpError(400, 'INVALID_FIELD', 'Refresh the draft and try again.');
+  const data = await agentCall(request, env, config, fetchFn, { scope: 'agent-write', limit: 40, method: 'POST', suffix: `/drafts/${id}/confirm`, body: { json: { revision: input.revision }, idempotencyKey } });
+  return json({ case: cleaned(cleanCase, data.case), draft: cleaned(cleanDraft, data.draft), replay: data.replay === true }, data.replay === true ? 200 : 201);
 }
 
 async function sourceGuide(request, env, config) {
@@ -420,6 +523,12 @@ export async function handleBuyerRequest(request, env, config, { fetchFn = fetch
     if (pathname === '/api/buyer/enquiries' && request.method === 'POST') return await saveEnquiry(request, env, config);
     if (pathname === '/api/buyer/assistant' && request.method === 'POST') return await answerQuestion(request, env, config, fetchFn);
     if (pathname === '/api/buyer/source-guide' && request.method === 'POST') return await sourceGuide(request, env, config);
+    if (pathname === '/api/buyer/agent/state' && request.method === 'GET') return await agentState(request, env, config, fetchFn);
+    const agentCaseRoute = pathname.match(/^\/api\/buyer\/agent\/cases\/([0-9a-f-]{36})$/i);
+    if (agentCaseRoute && request.method === 'GET') return await agentCase(request, env, config, fetchFn, agentCaseRoute[1]);
+    const agentDraftRoute = pathname.match(/^\/api\/buyer\/agent\/drafts\/([0-9a-f-]{36})(\/confirm)?$/i);
+    if (agentDraftRoute && !agentDraftRoute[2] && request.method === 'PATCH') return await agentEditDraft(request, env, config, fetchFn, agentDraftRoute[1]);
+    if (agentDraftRoute?.[2] && request.method === 'POST') return await agentConfirmDraft(request, env, config, fetchFn, agentDraftRoute[1]);
     const owner = pathname.match(/^\/api\/buyer\/admin\/enquiries(?:\/([0-9a-f-]+))?$/);
     if (owner) return await ownerEnquiries(request, env, config, owner[1]);
     throw new HttpError(404, 'ENDPOINT_NOT_FOUND', 'This endpoint was not found.');

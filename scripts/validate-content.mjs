@@ -128,7 +128,7 @@ if (editionRoot) {
   process.exit(0);
 }
 const publication=await load('src/data/publication.json');
-const publicRelease=publication.mode==='public';
+const publicRelease=publication.mode==='public'&&process.env.BUYERSITE_PRIVATE_PREVIEW!=='1';
 await (await import('./release-gate.mjs')).assertPublicRelease();
 const evidence = await load('src/data/evidence.json'); const pilot = await load('src/data/pilot.json');
 const ids = new Set(evidence.map(e => e.evidence_id)); if(ids.size !== evidence.length) throw Error('Duplicate evidence IDs');
